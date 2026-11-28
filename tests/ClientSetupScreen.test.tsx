@@ -849,6 +849,24 @@ describe("ClientSetupScreen", () => {
     );
   });
 
+  it("explains the routing and aggregate modes from the header help button", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    await screen.findByRole("checkbox", { name: "写入 Codex CLI" });
+    await user.click(screen.getByRole("button", { name: "查看模式区别" }));
+
+    const dialog = screen.getByRole("dialog", { name: "路由模式 / 聚合模式有什么区别？" });
+    expect(dialog).toHaveTextContent("一个入口 → 按模型分成多条路由");
+    expect(dialog).toHaveTextContent("多个模型 → 合并为一个统一入口");
+    expect(within(dialog).getByRole("img", { name: "一个入口按模型分成多条路由" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("img", { name: "多个模型合并为一个统一入口" })).toBeInTheDocument();
+    expect(within(dialog).getAllByText("当前")).toHaveLength(1);
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("preselects the deep-linked client on the unified list", async () => {
     const onFocusConsumed = vi.fn();
     setup({ focus: { platform: "claude", clientKey: "claude_code" }, onFocusConsumed });
