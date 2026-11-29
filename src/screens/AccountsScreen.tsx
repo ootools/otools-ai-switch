@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { AnimatePresence, motion } from "motion/react";
 import { createPortal } from "react-dom";
 import { SupplierFilterSelect, supplierFilterClassName } from "../components/accounts/SupplierFilterSelect";
+import { SupplierFilterMenu, supplierFilterOptionClassName, supplierFilterSelectedClassName } from "../components/accounts/SupplierFilterMenu";
 import { ModalityAccessPanel, type MediaModality } from "../components/accounts/ModalityAccessPanel";
 import { NativeErrorNotice, formatApiError } from "../components/accounts/NativeErrorNotice";
 import { PlatformSupportBadge } from "../components/platform/PlatformSupportBadge";
@@ -4001,20 +4002,6 @@ export function AccountsScreen({
   }, [externalImportPreview]);
 
   useEffect(() => {
-    if (!accountFilterMenuOpen) {
-      return;
-    }
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node | null;
-      if (target && accountFilterMenuRef.current && !accountFilterMenuRef.current.contains(target)) {
-        setAccountFilterMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
-  }, [accountFilterMenuOpen]);
-
-  useEffect(() => {
     if (!refreshMenuOpen) {
       return;
     }
@@ -6968,11 +6955,12 @@ export function AccountsScreen({
                     : `已选 ${accountFilters.length} 项`}</span>
                   <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 text-stone-400" />
                 </button>
-                <MotionMenu
+                <SupplierFilterMenu
                   ariaLabel="账号筛选"
-                  className="absolute left-0 z-40 min-w-56 max-w-[calc(100vw-2rem)] mt-1 max-h-56 overflow-auto rounded-xl border border-stone-300 bg-white p-1 shadow-lg"
+                  anchorRef={accountFilterMenuRef}
+                  minWidth={256}
+                  onClose={() => setAccountFilterMenuOpen(false)}
                   open={accountFilterMenuOpen}
-                  origin="top-left"
                   role="menu"
                 >
                     {accountFilterOptions.length === 0 ? (
@@ -6985,15 +6973,14 @@ export function AccountsScreen({
                             aria-label={`筛选 ${accountFilterLabels.get(option) ?? credentialBatchFilterLabel(option)}`}
                             aria-checked={checked}
                             role="menuitemcheckbox"
-                            className={`flex w-full items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-[12px] font-semibold motion-control ${
-                              checked ? "bg-blue-50 text-blue-800" : "text-stone-700 hover:bg-stone-50"
-                            }`}
+                            tabIndex={-1}
+                            className={`${supplierFilterOptionClassName} ${checked ? supplierFilterSelectedClassName : "bg-transparent text-stone-700"}`}
                             key={option}
                             onClick={() => toggleAccountFilter(option)}
                             type="button"
                           >
                             <span>{accountFilterLabels.get(option) ?? credentialBatchFilterLabel(option)}</span>
-                            {checked ? <Check className="h-3.5 w-3.5" /> : null}
+                            {checked ? <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-emerald-600" /> : <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
                           </button>
                         );
                       })
@@ -7001,14 +6988,16 @@ export function AccountsScreen({
                     {accountFilters.length > 0 && (
                       <button
                         aria-label="清空账号筛选"
-                        className="mt-1 w-full rounded-sm border border-stone-300 px-2.5 py-1.5 text-[12px] font-semibold text-stone-600 motion-control hover:bg-stone-50"
+                        className={`${supplierFilterOptionClassName} mt-1 border-t border-stone-100 text-stone-500`}
+                        role="menuitem"
+                        tabIndex={-1}
                         onClick={() => { setAccountFilters([]); setAccountPage(1); }}
                         type="button"
                       >
                         清空筛选
                       </button>
                     )}
-                </MotionMenu>
+                </SupplierFilterMenu>
               </div>
             </> : null}
           </div>

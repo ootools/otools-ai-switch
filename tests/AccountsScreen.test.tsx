@@ -444,6 +444,11 @@ async function selectAccountView(name: "默认组" | "未入池" | "已归档") 
  * 列表/卡片切换现在收在「更多」菜单里。helper 只负责把菜单打开（已经开着就复用），
  * 点哪一项仍由调用方决定，这样断言「切换后菜单关闭」的用例不会被 helper 抹平。
  */
+async function selectProviderFilter(label: string) {
+  await userEvent.click(screen.getByRole("combobox", { name: "账号来源筛选" }));
+  await userEvent.click(within(screen.getByRole("listbox", { name: "账号来源筛选" })).getByRole("option", { name: label }));
+}
+
 async function openMoreMenu() {
   const menu = screen.queryByRole("menu", { name: "更多操作" });
   if (!menu) {
@@ -1860,8 +1865,14 @@ describe("AccountsScreen", () => {
     expect(await screen.findByText("Team Account")).toBeInTheDocument();
     expect(screen.getByText("API Account")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByLabelText("打开账号筛选"));
+    const filterTrigger = screen.getByLabelText("打开账号筛选");
+    await userEvent.click(filterTrigger);
+    const panel = screen.getByRole("menu", { name: "账号筛选" });
+    expect(panel).toHaveAttribute("data-supplier-filter-panel");
+    expect(screen.getByTestId("account-workspace-toolbar")).not.toContainElement(panel);
     await userEvent.click(screen.getByLabelText("筛选 Codex Batch"));
+    expect(panel).toBeInTheDocument();
+    expect(screen.getByLabelText("筛选 Codex Batch")).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText("Team Account")).toBeInTheDocument();
     expect(screen.queryByText("API Account")).not.toBeInTheDocument();
 
@@ -1872,6 +1883,9 @@ describe("AccountsScreen", () => {
     await userEvent.click(screen.getByLabelText("筛选 Codex Batch"));
     expect(screen.queryByText("Team Account")).not.toBeInTheDocument();
     expect(screen.getByText("API Account")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("menu", { name: "账号筛选" })).not.toBeInTheDocument();
+    expect(filterTrigger).toHaveFocus();
   });
 
   it("opens a same-platform-only copy dialog for official accounts", async () => {
@@ -3199,9 +3213,9 @@ describe("AccountsScreen", () => {
     expect(await screen.findByTitle("账号来源：Claude")).toBeInTheDocument();
     expect(screen.getByTitle("账号来源：OpenRouter")).toBeInTheDocument();
     // 紧凑来源下拉仍同时限定 API 类型与该来源。
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "账号来源筛选" }), "openrouter");
+    await selectProviderFilter("OpenRouter");
     await waitFor(() => expect(listRouteCredentialPage).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "api", provider: "openrouter" })));
-    expect(screen.getByRole("combobox", { name: "账号来源筛选" })).toHaveValue("openrouter");
+    expect(screen.getByRole("combobox", { name: "账号来源筛选" })).toHaveAccessibleDescription("OpenRouter");
     expect(screen.queryByRole("button", { name: "编辑 Subscription source" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "编辑 Relay source" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "编辑 Relay source" }));
@@ -3211,9 +3225,9 @@ describe("AccountsScreen", () => {
     await waitFor(() => expect(updateRouteCredential).toHaveBeenCalled());
     expect(vi.mocked(updateRouteCredential).mock.calls[0][1].provider).toBe("custom");
     // 选择全部来源 回到全部，官方 chip 同时带类型与来源。
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "账号来源筛选" }), "all");
+    await selectProviderFilter("全部");
     await waitFor(() => expect(listRouteCredentialPage).toHaveBeenLastCalledWith(expect.objectContaining({ kind: null, provider: null })));
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "账号来源筛选" }), "claude");
+    await selectProviderFilter("Claude");
     await waitFor(() => expect(listRouteCredentialPage).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "official", provider: "claude" })));
     await waitFor(() => expect(screen.queryByRole("button", { name: "编辑 Relay source" })).not.toBeInTheDocument());
   });
@@ -3223,7 +3237,7 @@ describe("AccountsScreen", () => {
     await screen.findByText("Team Account");
     const toolbar = screen.getByTestId("account-workspace-toolbar");
     const conditions = within(toolbar).getByRole("group", { name: "账号筛选条件" });
-    expect(within(conditions).getByRole("combobox", { name: "账号来源筛选" })).toHaveValue("all");
+    expect(within(conditions).getByRole("combobox", { name: "账号来源筛选" })).toHaveAccessibleDescription("全部");
     expect(within(conditions).getByRole("button", { name: "打开账号筛选" })).toHaveTextContent("批次：全部");
     expect(within(screen.getByTestId("account-workspace-scroll-region")).queryByRole("group", { name: "账号筛选条件" })).not.toBeInTheDocument();
     const actions = within(toolbar).getByRole("group", { name: "账号列表操作" });
@@ -3288,12 +3302,13 @@ describe("AccountsScreen", () => {
     renderScreen();
     await screen.findByText("Team Account");
     const provider = screen.getByRole("combobox", { name: "账号来源筛选" });
-    await userEvent.selectOptions(provider, "openrouter");
+    await selectProviderFilter("OpenRouter");
     await waitFor(() => expect(listRouteCredentialPage).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "api", provider: "openrouter", page: 1 })));
     act(() => { window.dispatchEvent(new Event("resize")); });
-    expect(provider).toHaveValue("openrouter");
-    expect(within(provider).getByRole("option", { name: "Claude" })).toBeInTheDocument();
-    await userEvent.selectOptions(provider, "all");
+    expect(provider).toHaveAccessibleDescription("OpenRouter");
+    await userEvent.click(provider);
+    expect(within(screen.getByRole("listbox", { name: "账号来源筛选" })).getByRole("option", { name: "Claude" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("option", { name: "全部" }));
     await waitFor(() => expect(listRouteCredentialPage).toHaveBeenLastCalledWith(expect.objectContaining({ kind: null, provider: null, page: 1 })));
   });
 

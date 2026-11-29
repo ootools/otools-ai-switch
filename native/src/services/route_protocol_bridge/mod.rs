@@ -2413,3 +2413,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod gemini_inbound_tests;
