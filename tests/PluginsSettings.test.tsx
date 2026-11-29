@@ -134,19 +134,55 @@ describe("PluginsSettings", () => {
     );
   });
 
-  it("requires a SHA-256 digest for URL installs", async () => {
+  it("explains folder scripts separately from JSON-only URL installs", async () => {
+    renderPanel();
+    expect(await screen.findByText(/本地文件夹.*plugin\.json.*middleware\.js/)).toBeInTheDocument();
+    expect(screen.getByText(/URL.*仅.*JSON/)).toBeInTheDocument();
+    expect(screen.getByText(/SHA-256.*可选.*不.*阻止安装/)).toBeInTheDocument();
+  });
+
+  it("installs from a URL without a SHA-256 digest", async () => {
     renderPanel();
     const install = await screen.findByRole("button", { name: "安装" });
     expect(install).toBeDisabled();
     await userEvent.type(screen.getByRole("textbox", { name: "从 URL 安装" }), "https://x.test/plugin.json");
-    expect(install).toBeDisabled();
-    await userEvent.type(
-      screen.getByRole("textbox", { name: "SHA-256（64 位十六进制）" }),
-      "a".repeat(64),
-    );
+    expect(install).toBeEnabled();
     await userEvent.click(install);
+    await waitFor(() =>
+      expect(pluginPackInstallUrl).toHaveBeenCalledWith("https://x.test/plugin.json", ""),
+    );
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "从 URL 安装" })).toHaveValue(""));
+  });
+
+  it("passes an optional SHA-256 digest to the installer", async () => {
+    renderPanel();
+    await userEvent.type(await screen.findByRole("textbox", { name: "从 URL 安装" }), "https://x.test/plugin.json");
+    await userEvent.type(screen.getByRole("textbox", { name: /SHA-256/ }), "a".repeat(64));
+    await userEvent.click(screen.getByRole("button", { name: "安装" }));
     await waitFor(() =>
       expect(pluginPackInstallUrl).toHaveBeenCalledWith("https://x.test/plugin.json", "a".repeat(64)),
     );
+  });
+
+  it("shows advisory hash warnings after installation and clears them on the next attempt", async () => {
+    const warning = "SHA-256 校验值格式无效，已跳过校验并继续安装。";
+    vi.mocked(pluginPackInstallUrl).mockResolvedValueOnce({ ...pack, warnings: [warning] });
+    renderPanel();
+    await userEvent.type(await screen.findByRole("textbox", { name: "从 URL 安装" }), "https://x.test/plugin.json");
+    await userEvent.type(screen.getByRole("textbox", { name: /SHA-256/ }), "not-a-hash");
+    await userEvent.click(screen.getByRole("button", { name: "安装" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(warning);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "从 URL 安装" })).toHaveValue(""));
+    let finishInstall!: (value: PluginSummary) => void;
+    vi.mocked(pluginPackInstallUrl).mockReturnValueOnce(new Promise((resolve) => {
+      finishInstall = resolve;
+    }));
+    await userEvent.type(screen.getByRole("textbox", { name: "从 URL 安装" }), "https://x.test/next.json");
+    await userEvent.click(screen.getByRole("button", { name: "安装" }));
+    expect(await screen.findByRole("button", { name: "安装中…" })).toBeDisabled();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    finishInstall(pack);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "从 URL 安装" })).toHaveValue(""));
   });
 });

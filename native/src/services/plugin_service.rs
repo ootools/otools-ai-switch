@@ -1,8 +1,9 @@
-//! Install/list/enable declarative plugin packs.
+//! Install/list/enable plugin packs.
 //!
-//! The service never executes anything from a pack: a pack is one JSON file
-//! under `<data_dir>/plugins/<id>/plugin.json` plus a tiny `install.json`
-//! recording where it came from. Enabled ids live in the settings blob.
+//! Packs contain `<data_dir>/plugins/<id>/plugin.json`, an optional declared
+//! `middleware.js`, and a tiny `install.json` recording the source. Folder
+//! installs validate and copy scripts; URL installs accept JSON manifests only.
+//! Enabled ids live in the settings blob.
 
 use crate::error::AppError;
 use crate::models::plugin::{
@@ -13,6 +14,7 @@ use crate::paths::AppPaths;
 use crate::services::http_client::{build_outbound_http_client_with_timeouts, OutboundTimeouts};
 use crate::services::settings_service::SettingsService;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -270,8 +272,7 @@ impl PluginService {
         })
     }
 
-    /// Install from a directory containing `plugin.json`. Only that file is
-    /// read; no script, binary or nested folder is ever copied or executed.
+    /// Install `plugin.json` and its optional declared `middleware.js` from a directory.
     pub async fn install_folder(paths: &AppPaths, folder: &str) -> Result<PluginSummary, AppError> {
         if folder.trim().is_empty() {
             return Err(validation(
@@ -312,8 +313,8 @@ impl PluginService {
         install_bytes(paths, &bytes, "local", middleware_js.as_deref()).await
     }
 
-    /// Install from a URL. The caller supplies the SHA-256 digest (published
-    /// alongside the manifest); a mirror may change transport but never trust.
+    /// Install a JSON manifest from a URL. An optional SHA-256 digest is
+    /// advisory: invalid values or mismatches return warnings, not failures.
     pub async fn install_url(
         paths: &AppPaths,
         url: &str,
@@ -332,12 +333,6 @@ impl PluginService {
             ));
         }
         let digest = sha256.trim().to_ascii_lowercase();
-        if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(validation(
-                "plugin.sha256_invalid",
-                "请提供 64 位十六进制 SHA-256 校验值。".into(),
-            ));
-        }
 
         let client = build_outbound_http_client_with_timeouts(OutboundTimeouts {
             total: Some(Duration::from_secs(30)),
@@ -372,31 +367,17 @@ impl PluginService {
             }
         }
 
-        // Verify before writing the final manifest: a hash failure must never
-        // leave an installable pack behind.
-        let temp = paths
-            .plugins_dir
-            .join(format!(".install-{}.part", std::process::id()));
-        tokio::fs::create_dir_all(&paths.plugins_dir)
-            .await
-            .map_err(|error| filesystem("plugin.dir_create_failed", error.to_string()))?;
-        tokio::fs::write(&temp, &bytes)
-            .await
-            .map_err(|error| filesystem("plugin.write_failed", error.to_string()))?;
-        let verified = tokio::task::spawn_blocking({
-            let temp = temp.clone();
-            let digest = digest.clone();
-            move || crate::services::pii_model::download::verify_sha256(&temp, &digest)
-        })
-        .await
-        .map_err(|error| validation("plugin.verify_failed", error.to_string()))?;
-        let _ = tokio::fs::remove_file(&temp).await;
-        verified.map_err(|error| validation("plugin.sha256_mismatch", error))?;
-        if bytes.len() > MANIFEST_MAX_BYTES {
-            return Err(validation(
-                "plugin.manifest_too_large",
-                format!("插件清单超过 {MANIFEST_MAX_BYTES} 字节上限。"),
-            ));
+        // A caller-provided digest is useful feedback, not an installation gate.
+        // Compare in memory so concurrent installs never share a temporary file.
+        let mut warnings = Vec::new();
+        if !digest.is_empty() {
+            if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                warnings.push("SHA-256 校验值格式无效，已跳过校验并继续安装。".into());
+            } else if format!("{:x}", Sha256::digest(&bytes)) != digest {
+                warnings.push(
+                    "SHA-256 校验值与下载内容不匹配，已继续安装；请确认插件来源可信。".into(),
+                );
+            }
         }
         let manifest = plugin::parse_manifest(&bytes)?;
         if manifest.contributes.middleware.is_some() {
@@ -405,7 +386,9 @@ impl PluginService {
                 "含中间件脚本的插件请用本地文件夹安装。".into(),
             ));
         }
-        install_bytes(paths, &bytes, "url", None).await
+        let mut summary = install_bytes(paths, &bytes, "url", None).await?;
+        summary.warnings.extend(warnings);
+        Ok(summary)
     }
 
     pub async fn uninstall(paths: &AppPaths, id: &str) -> Result<(), AppError> {
@@ -683,6 +666,84 @@ mod tests {
     fn platform_parse_is_reused_for_preset_validation() {
         assert!(PlatformId::parse("codex").is_ok());
         assert!(PlatformId::parse("video").is_err());
+    }
+
+    async fn serve_manifest(bytes: Vec<u8>) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = axum::Router::new().route(
+            "/plugin.json",
+            axum::routing::get(move || {
+                let bytes = bytes.clone();
+                async move { bytes }
+            }),
+        );
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        (format!("http://{address}/plugin.json"), task)
+    }
+
+    async fn assert_advisory_url_install(digest: &str, warning: Option<&str>) {
+        let (_dir, paths) = pack_fixture("url-pack").await;
+        let (url, server) = serve_manifest(manifest_json("url-pack").into_bytes()).await;
+        let result = PluginService::install_url(&paths, &url, digest).await;
+        server.abort();
+        let pack = result.expect("a hash must not block installation");
+        assert_eq!(pack.id, "url-pack");
+        assert_eq!(pack.source, "url");
+        match warning {
+            Some(message) => {
+                assert_eq!(pack.warnings.len(), 1);
+                assert!(pack.warnings[0].contains(message), "{:?}", pack.warnings);
+            }
+            None => assert!(pack.warnings.is_empty(), "{:?}", pack.warnings),
+        }
+        assert!(paths.plugins_dir.join("url-pack/plugin.json").is_file());
+        assert!(PluginService::list(&paths).await.unwrap()[0].enabled);
+    }
+
+    #[tokio::test]
+    async fn url_install_allows_missing_sha256() {
+        assert_advisory_url_install("", None).await;
+        assert_advisory_url_install("  \n\t", None).await;
+    }
+
+    #[tokio::test]
+    async fn url_install_warns_about_invalid_sha256_without_blocking() {
+        assert_advisory_url_install("not-a-sha256", Some("格式")).await;
+    }
+
+    #[tokio::test]
+    async fn url_install_warns_about_mismatched_sha256_without_blocking() {
+        assert_advisory_url_install(&"0".repeat(64), Some("不匹配")).await;
+    }
+
+    #[tokio::test]
+    async fn url_install_accepts_matching_sha256_case_insensitively() {
+        assert_advisory_url_install(
+            "  FBEA59466D236BCF99B64D8A757EE8AFF5EA3330534FE90402663CA9A42344D6  ",
+            None,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn url_install_still_rejects_invalid_or_oversized_manifests() {
+        for (bytes, code) in [
+            (b"not json".to_vec(), "plugin.manifest_invalid_json"),
+            (
+                vec![b' '; MANIFEST_MAX_BYTES + 1],
+                "plugin.manifest_too_large",
+            ),
+        ] {
+            let (_dir, paths) = pack_fixture("url-pack").await;
+            let (url, server) = serve_manifest(bytes).await;
+            let result = PluginService::install_url(&paths, &url, "").await;
+            server.abort();
+            assert_eq!(result.unwrap_err().code(), code);
+            assert!(!paths.plugins_dir.join("url-pack").exists());
+        }
     }
 
     #[tokio::test]

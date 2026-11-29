@@ -28,6 +28,7 @@ export function PluginsSettings() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [url, setUrl] = useState("");
   const [sha256, setSha256] = useState("");
+  const [installWarnings, setInstallWarnings] = useState<string[]>([]);
 
   const packsQuery = useQuery({ queryKey: ["plugin-packs"], queryFn: pluginPackList });
   const detailQuery = useQuery({
@@ -46,7 +47,9 @@ export function PluginsSettings() {
 
   const installFolderMutation = useMutation({
     mutationFn: (path: string) => pluginPackInstallFolder(path),
+    onMutate: () => setInstallWarnings([]),
     onSuccess: async (pack) => {
+      setInstallWarnings(pack.warnings);
       setSelectedId(pack.id);
       await refresh();
     },
@@ -54,7 +57,9 @@ export function PluginsSettings() {
   const installUrlMutation = useMutation({
     mutationFn: (input: { url: string; sha256: string }) =>
       pluginPackInstallUrl(input.url, input.sha256),
+    onMutate: () => setInstallWarnings([]),
     onSuccess: async (pack) => {
+      setInstallWarnings(pack.warnings);
       setSelectedId(pack.id);
       setUrl("");
       setSha256("");
@@ -110,7 +115,7 @@ export function PluginsSettings() {
 
   const submitUrl = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!url.trim() || !sha256.trim()) return;
+    if (!url.trim()) return;
     installUrlMutation.mutate({ url: url.trim(), sha256: sha256.trim() });
   };
 
@@ -167,7 +172,7 @@ export function PluginsSettings() {
           <div>
             <button
               className={primaryClass}
-              disabled={busy || !url.trim() || !sha256.trim()}
+              disabled={busy || !url.trim()}
               type="submit"
             >
               {installUrlMutation.isPending
@@ -180,6 +185,14 @@ export function PluginsSettings() {
           </p>
         </form>
       </div>
+
+      {installWarnings.length > 0 ? (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-800" role="status">
+          {installWarnings.map((warning) => (
+            <p key={warning}>{warning}</p>
+          ))}
+        </div>
+      ) : null}
 
       {errorMessage ? (
         <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[12px] font-semibold text-red-700" role="alert">

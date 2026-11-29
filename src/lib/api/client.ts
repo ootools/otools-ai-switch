@@ -893,7 +893,7 @@ export function pluginPackInstallFolder(path: string): Promise<PluginSummary> {
   return invoke("plugin_pack_install_folder", { path });
 }
 
-export function pluginPackInstallUrl(url: string, sha256: string): Promise<PluginSummary> {
+export function pluginPackInstallUrl(url: string, sha256 = ""): Promise<PluginSummary> {
   return invoke("plugin_pack_install_url", { url, sha256 });
 }
 

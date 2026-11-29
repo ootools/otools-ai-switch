@@ -701,7 +701,7 @@ pub async fn dispatch_command(
         }
         "plugin_pack_install_url" => {
             let url = required_string_arg(&args, "url")?;
-            let sha256 = required_string_arg(&args, "sha256")?;
+            let sha256 = optional_string_arg(&args, "sha256")?.unwrap_or_default();
             to_value(
                 crate::services::plugin_service::PluginService::install_url(
                     &state.paths, &url, &sha256,
@@ -2192,6 +2192,23 @@ mod tests {
                 .await
                 .unwrap_err();
             assert_eq!(error.code, "web.command_unknown", "{command}");
+        }
+    }
+
+    #[tokio::test]
+    async fn plugin_pack_url_install_allows_omitted_or_blank_sha256() {
+        let fixture = test_state().await;
+        for args in [
+            json!({"url": "file:///plugin.json"}),
+            json!({"url": "file:///plugin.json", "sha256": null}),
+            json!({"url": "file:///plugin.json", "sha256": ""}),
+            json!({"url": "file:///plugin.json", "sha256": "  "}),
+        ] {
+            let error = dispatch_command(fixture.state.clone(), "plugin_pack_install_url", args)
+                .await
+                .unwrap_err();
+            // Argument parsing must reach the installer, which still rejects non-HTTP URLs.
+            assert_eq!(error.code, "plugin.install_url_invalid");
         }
     }
 
