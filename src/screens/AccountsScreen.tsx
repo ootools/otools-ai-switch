@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { createPortal } from "react-dom";
-import { AccountSourceFilterBar } from "../components/accounts/AccountSourceFilterBar";
+import { SupplierFilterSelect, supplierFilterClassName } from "../components/accounts/SupplierFilterSelect";
 import { ModalityAccessPanel, type MediaModality } from "../components/accounts/ModalityAccessPanel";
 import { NativeErrorNotice, formatApiError } from "../components/accounts/NativeErrorNotice";
 import { PlatformSupportBadge } from "../components/platform/PlatformSupportBadge";
@@ -459,18 +459,6 @@ const editTabs: Array<FormTab<EditTab>> = [
   { value: "other", label: "其他" },
 ];
 
-// 来源筛选 chip 的图标：官方厂商用品牌 SVG，中转/自定义用线性图标。
-const sourceFilterIcons: Record<string, ReactNode> = {
-  all: <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5" />,
-  openai: <AgentIcon className="h-3.5 w-3.5" platform="codex" />,
-  claude: <AgentIcon className="h-3.5 w-3.5" platform="claude" />,
-  gemini: <AgentIcon className="h-3.5 w-3.5" platform="gemini" />,
-  grok: <AgentIcon className="h-3.5 w-3.5" platform="grok" />,
-  custom: <SlidersHorizontal aria-hidden="true" className="h-3.5 w-3.5" />,
-  openrouter: <RouteIcon aria-hidden="true" className="h-3.5 w-3.5" />,
-  packycode: <Package aria-hidden="true" className="h-3.5 w-3.5" />,
-  agentrouter: <Bot aria-hidden="true" className="h-3.5 w-3.5" />,
-};
 
 function accountStatusLabel(status: string): string {
   switch (status) {
@@ -6924,11 +6912,11 @@ export function AccountsScreen({
           }
         }}
         style={{
-          gridTemplateRows: `${toolbarAutoHidden ? "44px" : "60px"}${mediaModality ? " auto" : ""} minmax(0, 1fr) 32px`,
+          gridTemplateRows: `${toolbarAutoHidden ? "44px" : "auto"}${mediaModality ? " auto" : ""} minmax(0, 1fr) 32px`,
         }}
       >
         <div
-          className="relative z-30 flex h-full min-h-0 items-center justify-between gap-3 border-b border-stone-300 bg-stone-100 px-3"
+          className={`relative z-30 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-stone-200 bg-white px-3 py-2.5 ${toolbarAutoHidden ? "min-h-11" : "min-h-14"}`}
           data-testid="account-workspace-toolbar"
           onFocus={revealToolbar}
           onPointerEnter={() => {
@@ -6938,67 +6926,175 @@ export function AccountsScreen({
           }}
           onPointerLeave={() => {
             toolbarHoveredRef.current = false;
-            if (toolbarAutoHideEligibleRef.current) {
-              scheduleToolbarHide();
-            }
+            if (toolbarAutoHideEligibleRef.current) scheduleToolbarHide();
           }}
         >
-          {toolbarLeading}
-          <div
-            className="flex min-w-0 flex-1 items-center justify-end gap-1.5 rounded-lg border border-stone-300/80 bg-stone-100/75 px-2.5 py-1.5 shadow-[inset_0_1px_2px_rgba(28,25,23,0.08),inset_0_-1px_0_rgba(255,255,255,0.82)]"
-          >
-            {!vectorView ? <div aria-label="账号列表操作" role="group" className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <button
-              aria-label="新增账号"
-              className="grid h-7 w-7 place-items-center border border-stone-700 bg-stone-800 text-white motion-control hover:bg-stone-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-stone-400"
-              onClick={() => {
-                setJoinPoolOnCreate(true);
-                setCreateTab("basic");
-                setCreateOpen(true);
-              }}
-              title="新增账号"
-              type="button"
-            >
-              <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-            </button>
-            <div className="relative" ref={refreshMenuRef}>
-              <div className="flex overflow-hidden rounded-lg border border-stone-300 bg-white shadow-sm">
+          <div aria-label="账号筛选条件" className="flex min-w-0 flex-wrap items-center gap-2" role="group">
+            {toolbarLeading}
+            {!vectorView ? <>
+              <SupplierFilterSelect
+                ariaLabel="账号来源筛选"
+                label="供应商"
+                onChange={(value) => {
+                  if (mediaView) { setAccountProviderFilter(value); setAccountPage(1); }
+                  else selectSourceFilter(value);
+                }}
+                options={mediaView
+                  ? [{ value: "", label: "全部" }, ...apiAccountProviders]
+                  : accountSourceFilters.map((item) => ({ value: item.key, label: item.label }))}
+                value={mediaView ? accountProviderFilter : activeSourceFilterKey}
+              />
+              <div className="relative min-w-0" ref={accountFilterMenuRef}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setAccountFilterMenuOpen(false);
+                    event.currentTarget.querySelector<HTMLButtonElement>("button")?.focus();
+                  }
+                }}
+              >
                 <button
-                  aria-label="刷新账号列表"
-                  className="grid h-7 w-7 place-items-center bg-white text-stone-700 motion-control hover:bg-stone-100 disabled:opacity-50"
-                  disabled={credentialsQuery.isFetching || quotaRefreshPlatformMutation.isPending}
-                  onClick={() => {
-                    setRefreshMenuOpen(false);
-                    void invalidateAccountData();
-                  }}
-                  title="刷新账号列表"
+                  aria-expanded={accountFilterMenuOpen}
+                  aria-haspopup="menu"
+                  aria-label="打开账号筛选"
+                  className={`${supplierFilterClassName} max-w-48`}
+                  onClick={() => setAccountFilterMenuOpen((open) => !open)}
+                  title={accountFilters.length ? accountFilters.map((key) => accountFilterLabels.get(key) ?? credentialBatchFilterLabel(key)).join("、") : "按批次或单账号筛选"}
                   type="button"
                 >
-                  <RefreshCw
-                    aria-hidden="true"
-                    className={`h-3.5 w-3.5 ${credentialsQuery.isFetching ? "animate-spin" : ""}`}
-                  />
-                  <span className="sr-only">刷新账号列表</span>
+                  <span className="shrink-0 text-stone-500">批次：</span>
+                  <span className="truncate">{accountFilters.length === 0 ? "全部" : accountFilters.length === 1
+                    ? accountFilterLabels.get(accountFilters[0]) ?? credentialBatchFilterLabel(accountFilters[0])
+                    : `已选 ${accountFilters.length} 项`}</span>
+                  <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 text-stone-400" />
                 </button>
+                <MotionMenu
+                  ariaLabel="账号筛选"
+                  className="absolute left-0 z-40 min-w-56 max-w-[calc(100vw-2rem)] mt-1 max-h-56 overflow-auto rounded-xl border border-stone-300 bg-white p-1 shadow-lg"
+                  open={accountFilterMenuOpen}
+                  origin="top-left"
+                  role="menu"
+                >
+                    {accountFilterOptions.length === 0 ? (
+                      <p className="px-2 py-2 text-[12px] text-stone-500">暂无可筛选项</p>
+                    ) : (
+                      accountFilterOptions.map((option) => {
+                        const checked = accountFilters.includes(option);
+                        return (
+                          <button
+                            aria-label={`筛选 ${accountFilterLabels.get(option) ?? credentialBatchFilterLabel(option)}`}
+                            aria-checked={checked}
+                            role="menuitemcheckbox"
+                            className={`flex w-full items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-[12px] font-semibold motion-control ${
+                              checked ? "bg-blue-50 text-blue-800" : "text-stone-700 hover:bg-stone-50"
+                            }`}
+                            key={option}
+                            onClick={() => toggleAccountFilter(option)}
+                            type="button"
+                          >
+                            <span>{accountFilterLabels.get(option) ?? credentialBatchFilterLabel(option)}</span>
+                            {checked ? <Check className="h-3.5 w-3.5" /> : null}
+                          </button>
+                        );
+                      })
+                    )}
+                    {accountFilters.length > 0 && (
+                      <button
+                        aria-label="清空账号筛选"
+                        className="mt-1 w-full rounded-sm border border-stone-300 px-2.5 py-1.5 text-[12px] font-semibold text-stone-600 motion-control hover:bg-stone-50"
+                        onClick={() => { setAccountFilters([]); setAccountPage(1); }}
+                        type="button"
+                      >
+                        清空筛选
+                      </button>
+                    )}
+                </MotionMenu>
+              </div>
+            </> : null}
+          </div>
+          {!vectorView ? (
+            <div aria-label="账号列表操作" role="group" className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                <div aria-label="账号关键词搜索" className="flex shrink-0 items-center gap-1" role="group">
+                  <div
+                    className={`overflow-hidden motion-safe:transition-[width,opacity] motion-safe:duration-200 motion-safe:ease-out ${accountSearchOpen ? "w-36 opacity-100 sm:w-44" : "w-0 opacity-0"}`}
+                  >
+                    {accountSearchOpen ? (
+                      <input
+                        aria-label="账号关键词"
+                        className="h-8 w-full rounded-md border border-stone-200/80 bg-stone-50 px-2 text-[12px] text-stone-800 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                        onChange={(event) => {
+                          setAccountSearchText(event.target.value);
+                          setAccountPage(1);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") {
+                            event.preventDefault();
+                            setAccountSearchText("");
+                            setAccountPage(1);
+                            setAccountSearchOpen(false);
+                            accountSearchToggleRef.current?.focus();
+                          }
+                        }}
+                        placeholder="名称、邮箱、供应商或批次"
+                        ref={accountSearchRef}
+                        type="search"
+                        value={accountSearchText}
+                      />
+                    ) : null}
+                  </div>
+                  <button
+                    aria-expanded={accountSearchOpen}
+                    aria-label={accountSearchOpen ? "关闭搜索" : "搜索账号"}
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-stone-200/80 bg-stone-50 text-stone-600 motion-control hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-200"
+                    onClick={() => {
+                      if (accountSearchOpen) {
+                        setAccountSearchOpen(false);
+                        setAccountSearchText("");
+                        setAccountPage(1);
+                      } else {
+                        setAccountSearchOpen(true);
+                      }
+                    }}
+                    ref={accountSearchToggleRef}
+                    title={accountSearchOpen ? "关闭搜索" : "搜索账号"}
+                    type="button"
+                  >
+                    {accountSearchOpen ? <X aria-hidden="true" className="h-3.5 w-3.5" /> : <Search aria-hidden="true" className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+              <button
+                aria-label="刷新账号列表"
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-stone-200/80 bg-stone-50 text-stone-600 motion-control hover:bg-stone-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:opacity-50"
+                disabled={credentialsQuery.isFetching || quotaRefreshPlatformMutation.isPending}
+                onClick={() => { setRefreshMenuOpen(false); void invalidateAccountData(); }}
+                title="刷新账号列表"
+                type="button"
+              >
+                <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${credentialsQuery.isFetching ? "animate-spin" : ""}`} />
+              </button>
+              <div className="relative" ref={refreshMenuRef}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setRefreshMenuOpen(false);
+                    event.currentTarget.querySelector<HTMLButtonElement>("button")?.focus();
+                  }
+                }}
+              >
                 <button
                   aria-expanded={refreshMenuOpen}
                   aria-haspopup="menu"
-                  aria-label="打开刷新菜单"
-                  className="grid h-7 w-6 place-items-center border-l border-stone-200 bg-white text-stone-600 motion-control hover:bg-stone-100 disabled:opacity-50"
-                  disabled={credentialsQuery.isFetching || quotaRefreshPlatformMutation.isPending}
+                  aria-label="更多操作"
+                  className="grid h-8 w-8 place-items-center rounded-lg border border-stone-200/80 bg-stone-50 text-stone-600 motion-control hover:bg-stone-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                   onClick={() => setRefreshMenuOpen((open) => !open)}
-                  title="更多刷新操作"
+                  title="更多操作"
                   type="button"
                 >
-                  <ChevronDown
-                    aria-hidden="true"
-                    className={`h-3.5 w-3.5 motion-control ${refreshMenuOpen ? "rotate-180" : ""}`}
-                  />
+                  <MoreVertical aria-hidden="true" className="h-3.5 w-3.5" />
                 </button>
-              </div>
               <MotionMenu
-                ariaLabel="刷新操作"
-                className="absolute right-0 top-full z-30 mt-1 min-w-36 overflow-hidden rounded-xl border border-stone-200 bg-white p-1 shadow-lg"
+                ariaLabel="更多操作"
+                className="absolute right-0 top-full z-30 mt-1 min-w-52 max-h-[min(34rem,75dvh)] overflow-y-auto rounded-xl border border-stone-200 bg-white p-1 shadow-lg"
                 open={refreshMenuOpen}
                 origin="top-right"
                 role="menu"
@@ -7017,8 +7113,7 @@ export function AccountsScreen({
                     <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
                     刷新账号列表
                   </button>
-                  {/* 列表/卡片切换原本单摆在工具栏上，现在收进刷新下拉：少一个
-                      常驻控件，切换动作也更靠近它影响的那张列表。 */}
+                  {/* 低频展示设置与额度/余额操作统一收进更多菜单。 */}
                   <div
                     aria-label="账号展示模式"
                     className="my-1 border-t border-stone-100 pt-1"
@@ -7142,9 +7237,20 @@ export function AccountsScreen({
                     查中转站余额
                   </button>
               </MotionMenu>
+              </div>
+              <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-stone-200" />
+              <button
+                aria-label="新增账号"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-stone-900 px-3 text-[12px] font-semibold text-white motion-control hover:bg-stone-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2"
+                onClick={() => { setJoinPoolOnCreate(true); setCreateTab("basic"); setCreateOpen(true); }}
+                title="新增供应商"
+                type="button"
+              >
+                <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+                新增
+              </button>
             </div>
-            </div> : <div aria-hidden="true" />}
-          </div>
+          ) : null}
         </div>
         {mediaModality ? <ModalityAccessPanel modality={mediaModality} /> : null}
 
@@ -7178,168 +7284,6 @@ export function AccountsScreen({
             transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
           >
       <section className="flex min-h-0 flex-1 flex-col border-t border-stone-300/80 bg-transparent pt-1">
-        <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-y border-stone-300/80 bg-stone-100/90 px-2 pb-1.5 pt-0.5 backdrop-blur-sm">
-          <div className="min-w-0 flex-1">
-            {/* 来源筛选（provider）在左，批量名/账号筛选框在右，两端对齐。 */}
-            <div aria-label="账号筛选条件" className="flex min-w-0 items-center justify-between gap-2" role="group">
-              {!mediaView && (
-                <AccountSourceFilterBar
-                  items={accountSourceFilters}
-                  icons={sourceFilterIcons}
-                  activeKey={activeSourceFilterKey}
-                  onSelect={selectSourceFilter}
-                />
-              )}
-              {mediaView && (
-                <select
-                  aria-label="账号来源筛选"
-                  className="h-8 shrink-0 rounded-md border border-stone-300 bg-white px-2 text-[12px] font-semibold text-stone-700 motion-control"
-                  onChange={(event) => { setAccountProviderFilter(event.target.value); setAccountPage(1); }}
-                  value={accountProviderFilter}
-                >
-                  <option value="">全部来源</option>
-                  {apiAccountProviders.map((item) => (
-                    <option key={`api-${item.value}`} value={item.value}>{item.label}</option>
-                  ))}
-                </select>
-              )}
-              <div className="flex min-w-0 shrink-0 items-center gap-1.5">
-              <span className="shrink-0 text-[12px] font-semibold text-stone-600 max-[599px]:hidden">筛选：</span>
-              <div className="relative w-72 min-w-0" ref={accountFilterMenuRef}>
-                <div
-                  className="flex min-h-8 w-full min-w-0 flex-wrap items-center gap-1.5 rounded-md border border-stone-300 bg-white px-2 py-1"
-                  onClick={() => setAccountFilterMenuOpen(true)}
-                >
-                  {accountFilters.length === 0 ? (
-                    <span className="px-1 text-[12px] text-stone-400">选择批量名或单账号</span>
-                  ) : (
-                    accountFilters.map((filterKey) => (
-                      <span
-                        className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800"
-                        key={filterKey}
-                      >
-                        {accountFilterLabels.get(filterKey) ?? credentialBatchFilterLabel(filterKey)}
-                        <button
-                          aria-label={`移除筛选 ${accountFilterLabels.get(filterKey) ?? credentialBatchFilterLabel(filterKey)}`}
-                            className="p-0.5 text-blue-700 motion-control hover:bg-blue-100"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            removeAccountFilter(filterKey);
-                          }}
-                          type="button"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </span>
-                    ))
-                  )}
-                  <button
-                    aria-label="打开账号筛选"
-                    className="ml-auto inline-flex items-center gap-1 px-1.5 py-1 text-[12px] font-semibold text-stone-600 motion-control hover:bg-stone-50"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setAccountFilterMenuOpen((open) => !open);
-                    }}
-                    type="button"
-                  >
-                    <ChevronDown className={`h-3.5 w-3.5 motion-control ${accountFilterMenuOpen ? "rotate-180" : ""}`} />
-                  </button>
-                </div>
-                <MotionMenu
-                  ariaLabel="账号筛选"
-                  className="absolute left-0 right-0 z-20 mt-1 max-h-56 overflow-auto rounded-xl border border-stone-300 bg-white p-1 shadow-lg"
-                  open={accountFilterMenuOpen}
-                  origin="top-left"
-                  role="menu"
-                >
-                    {accountFilterOptions.length === 0 ? (
-                      <p className="px-2 py-2 text-[12px] text-stone-500">暂无可筛选项</p>
-                    ) : (
-                      accountFilterOptions.map((option) => {
-                        const checked = accountFilters.includes(option);
-                        return (
-                          <button
-                            aria-label={`筛选 ${accountFilterLabels.get(option) ?? credentialBatchFilterLabel(option)}`}
-                            className={`flex w-full items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-[12px] font-semibold motion-control ${
-                              checked ? "bg-blue-50 text-blue-800" : "text-stone-700 hover:bg-stone-50"
-                            }`}
-                            key={option}
-                            onClick={() => toggleAccountFilter(option)}
-                            type="button"
-                          >
-                            <span>{accountFilterLabels.get(option) ?? credentialBatchFilterLabel(option)}</span>
-                            {checked ? <Check className="h-3.5 w-3.5" /> : null}
-                          </button>
-                        );
-                      })
-                    )}
-                    {accountFilters.length > 0 && (
-                      <button
-                        aria-label="清空账号筛选"
-                        className="mt-1 w-full rounded-sm border border-stone-300 px-2.5 py-1.5 text-[12px] font-semibold text-stone-600 motion-control hover:bg-stone-50"
-                        onClick={() => { setAccountFilters([]); setAccountPage(1); }}
-                        type="button"
-                      >
-                        清空筛选
-                      </button>
-                    )}
-                </MotionMenu>
-              </div>
-              {!vectorView ? (
-                <div aria-label="账号关键词搜索" className="flex shrink-0 items-center gap-1" role="group">
-                  <div
-                    className={`overflow-hidden motion-safe:transition-[width,opacity] motion-safe:duration-200 motion-safe:ease-out ${accountSearchOpen ? "w-44 opacity-100 sm:w-52" : "w-0 opacity-0"}`}
-                  >
-                    {accountSearchOpen ? (
-                      <input
-                        aria-label="账号关键词"
-                        className="h-8 w-full rounded-md border border-stone-300 bg-white px-2 text-[12px] text-stone-800 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
-                        onChange={(event) => {
-                          setAccountSearchText(event.target.value);
-                          setAccountPage(1);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === "Escape") {
-                            event.preventDefault();
-                            setAccountSearchText("");
-                            setAccountPage(1);
-                            setAccountSearchOpen(false);
-                            accountSearchToggleRef.current?.focus();
-                          }
-                        }}
-                        placeholder="名称、邮箱、供应商或批次"
-                        ref={accountSearchRef}
-                        type="search"
-                        value={accountSearchText}
-                      />
-                    ) : null}
-                  </div>
-                  <button
-                    aria-expanded={accountSearchOpen}
-                    aria-label={accountSearchOpen ? "关闭搜索" : "搜索账号"}
-                    className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-stone-300 bg-white text-stone-600 motion-control hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-200"
-                    onClick={() => {
-                      if (accountSearchOpen) {
-                        setAccountSearchOpen(false);
-                        setAccountSearchText("");
-                        setAccountPage(1);
-                      } else {
-                        setAccountSearchOpen(true);
-                      }
-                    }}
-                    ref={accountSearchToggleRef}
-                    title={accountSearchOpen ? "关闭搜索" : "搜索账号"}
-                    type="button"
-                  >
-                    {accountSearchOpen ? <X aria-hidden="true" className="h-3.5 w-3.5" /> : <Search aria-hidden="true" className="h-3.5 w-3.5" />}
-                  </button>
-                </div>
-              ) : null}
-              </div>
-            </div>
-          </div>
-        </div>
-
         <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
           {selectedAccountIds.size > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2">

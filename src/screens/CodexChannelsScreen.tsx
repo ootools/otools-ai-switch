@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AgentIcon, type AgentIconPlatform } from "../components/brand/AgentIcon";
+import { SupplierFilterSelect } from "../components/accounts/SupplierFilterSelect";
 import type { AccountModality } from "../lib/accountModalities";
 import type { PlatformId } from "../lib/api/types";
 import { useI18n, type TranslationKey } from "../lib/i18n";
@@ -39,15 +39,6 @@ const SEGMENT_LABEL_KEYS: Record<CodexSegment, TranslationKey> = {
   video: "codex.segment.video",
   audio: "codex.segment.audio",
   vector: "codex.segment.vector",
-};
-
-/// 段图标。「通用」用的是 codex 的图标——那一段**就是** codex 池。
-const SEGMENT_ICONS: Record<CodexSegment, AgentIconPlatform> = {
-  general: "codex",
-  image: "image",
-  video: "video",
-  audio: "audio",
-  vector: "vector",
 };
 
 /// 记住上次选的段：常切的人不用每次重新点，也不至于每次进 codex 都被弹到别的段。
@@ -113,30 +104,14 @@ export function CodexChannelsScreen({
     storeSegment(next);
   };
 
-  const tabs = (
-    <div
-      aria-label={t("codex.segments")}
-      className="flex min-w-0 shrink-0 items-center gap-0.5 rounded-xl border border-stone-300/70 bg-white/70 p-1"
-      role="tablist"
-    >
-      {SEGMENTS.map((item) => (
-        <button
-          aria-selected={segment === item}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold motion-control ${
-            segment === item
-              ? "bg-stone-900 text-white shadow-sm"
-              : "text-stone-600 hover:bg-stone-100"
-          }`}
-          key={item}
-          onClick={() => select(item)}
-          role="tab"
-          type="button"
-        >
-          <AgentIcon className="h-3.5 w-3.5" platform={SEGMENT_ICONS[item]} />
-          {t(SEGMENT_LABEL_KEYS[item])}
-        </button>
-      ))}
-    </div>
+  const typeFilter = (
+    <SupplierFilterSelect
+      ariaLabel={t("codex.segments")}
+      label={t("suppliers.typeLabel")}
+      onChange={(value) => select(value as CodexSegment)}
+      options={SEGMENTS.map((item) => ({ value: item, label: t(SEGMENT_LABEL_KEYS[item]) }))}
+      value={segment}
+    />
   );
 
   return (
@@ -153,7 +128,7 @@ export function CodexChannelsScreen({
         poolScopeFocus={segment === "general" ? poolScopeFocus : undefined}
         providerFilterFocus={segment === "general" ? providerFilterFocus : undefined}
         sidebarCollapsed={sidebarCollapsed}
-        toolbarLeading={hideSegmentTabs ? undefined : tabs}
+        toolbarLeading={hideSegmentTabs ? undefined : typeFilter}
       />
     </div>
   );

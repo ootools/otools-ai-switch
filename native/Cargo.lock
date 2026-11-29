@@ -1876,7 +1876,7 @@ dependencies = [
 
 [[package]]
 name = "otools-ai-switch-native"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "argon2",
  "assert_fs",

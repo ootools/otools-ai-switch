@@ -46,10 +46,14 @@ describe("CodexChannelsScreen", () => {
   });
 
   /// 多模态渠道收进分段器，侧边栏不再有视频 / 音频入口。
-  it("offers the four modality segments and opens on the general pool", () => {
+  it("offers an exclusive compact type filter without an All type", () => {
     renderScreen();
 
-    const tabs = screen.getAllByRole("tab");
+    const typeFilter = screen.getByRole("combobox", { name: "渠道类型" });
+    const tabs = screen.getAllByRole("option");
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "全部" })).not.toBeInTheDocument();
+    expect(typeFilter).toHaveValue("general");
     // P4b：向量是导航预留位（功能未做），先占住分段位。
     expect(tabs.map((tab) => tab.textContent)).toEqual([
       "通用",
@@ -58,7 +62,7 @@ describe("CodexChannelsScreen", () => {
       "音频",
       "向量",
     ]);
-    expect(screen.getByRole("tab", { name: "通用" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("combobox", { name: "渠道类型" })).toHaveValue("general");
     // 「通用」段就是 codex 池的完整管理
     expect(screen.getByText("accounts:codex")).toBeInTheDocument();
   });
@@ -68,16 +72,16 @@ describe("CodexChannelsScreen", () => {
   it("swaps the body by filtering the same account screen on capability", async () => {
     renderScreen();
 
-    await userEvent.click(screen.getByRole("tab", { name: "图片" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "渠道类型" }), "image");
     expect(screen.queryByText("image-segment")).not.toBeInTheDocument();
     expect(screen.getByText("accounts:codex:image.generate")).toBeInTheDocument();
     expect(screen.queryByText("accounts:codex")).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("tab", { name: "视频" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "渠道类型" }), "video");
     expect(screen.getByText("accounts:codex:video.generate")).toBeInTheDocument();
     expect(screen.queryByText("image-segment")).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("tab", { name: "音频" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "渠道类型" }), "audio");
     expect(screen.getByText("accounts:codex:audio.generate")).toBeInTheDocument();
     expect(screen.queryByText("accounts:codex:video.generate")).not.toBeInTheDocument();
   });
@@ -85,13 +89,13 @@ describe("CodexChannelsScreen", () => {
   /// 记住上次选的段：常切的人不用每次重新点，也不至于每次进 codex 都被弹走。
   it("remembers the last segment across mounts", async () => {
     const first = renderScreen();
-    await userEvent.click(screen.getByRole("tab", { name: "视频" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "渠道类型" }), "video");
     expect(window.localStorage.getItem(CODEX_SEGMENT_STORAGE_KEY)).toBe("video");
     first.unmount();
 
     renderScreen();
     expect(screen.getByText("accounts:codex:video.generate")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "视频" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("combobox", { name: "渠道类型" })).toHaveValue("video");
   });
 
   /// P4b：左侧模态导航直达对应段 —— initialSegment 只影响本次挂载，
@@ -102,11 +106,11 @@ describe("CodexChannelsScreen", () => {
         <CodexChannelsScreen imageGenerationEnabled initialSegment="video" />
       </I18nProvider>,
     );
-    expect(screen.getByRole("tab", { name: "视频" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("combobox", { name: "渠道类型" })).toHaveValue("video");
     expect(screen.getByText("accounts:codex:video.generate")).toBeInTheDocument();
 
     // 手动切换后存的是新段，不受 initialSegment 覆盖。
-    await userEvent.click(screen.getByRole("tab", { name: "音频" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "渠道类型" }), "audio");
     expect(window.localStorage.getItem(CODEX_SEGMENT_STORAGE_KEY)).toBe("audio");
   });
 
@@ -117,7 +121,7 @@ describe("CodexChannelsScreen", () => {
         <CodexChannelsScreen imageGenerationEnabled initialSegment="vector" />
       </I18nProvider>,
     );
-    expect(screen.getByRole("tab", { name: "向量" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "渠道类型" })).toHaveValue("vector");
     expect(screen.getByText(/尚未开放/)).toBeInTheDocument();
     expect(screen.queryByText(/accounts:codex/)).not.toBeInTheDocument();
   });
