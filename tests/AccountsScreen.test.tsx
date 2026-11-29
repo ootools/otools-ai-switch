@@ -587,6 +587,89 @@ describe("AccountsScreen", () => {
     );
   });
 
+  it("portals request details outside the clipped account workspace", async () => {
+    const { container } = renderScreen();
+    await userEvent.hover(await screen.findByRole("button", { name: "成功率 66.7% 详情" }));
+
+    const detail = await screen.findByLabelText("请求统计详情");
+    expect(container).not.toContainElement(detail);
+    expect(detail).toHaveStyle({ position: "fixed" });
+    expect(detail).toHaveTextContent("2 / 1");
+  });
+
+  it("keeps request details inside the viewport and repositions on scroll and resize", async () => {
+    renderScreen();
+    const trigger = await screen.findByRole("button", { name: "成功率 66.7% 详情" });
+    stubRect(trigger, window.innerHeight - 32, 18, window.innerWidth - 75, 65);
+    await userEvent.hover(trigger);
+    const detail = await screen.findByLabelText("请求统计详情");
+    // jsdom cannot measure panel content; supply the rendered height before repositioning.
+    Object.defineProperty(detail, "scrollHeight", { configurable: true, value: 180 });
+    fireEvent(window, new Event("resize"));
+
+    expect(parseFloat(detail.style.left)).toBeGreaterThanOrEqual(8);
+    expect(parseFloat(detail.style.left) + parseFloat(detail.style.width)).toBeLessThanOrEqual(window.innerWidth - 8);
+    expect(parseFloat(detail.style.top)).toBeLessThan(window.innerHeight - 32);
+    expect(parseFloat(detail.style.top) + 180).toBeLessThanOrEqual(window.innerHeight - 8);
+
+    stubRect(trigger, 100, 18, 180, 65);
+    fireEvent.scroll(screen.getByTestId("account-workspace-scroll-region"));
+    expect(detail.style.left).toBe("180px");
+    expect(detail.style.top).toBe("124px");
+  });
+
+  it("shows every model mapping on model-count hover even when targets are shared", async () => {
+    vi.mocked(listRouteCredentials).mockResolvedValue([{
+      ...credentialsFixture[1],
+      config_json: JSON.stringify({ model_mappings: [
+        { from: "client-a", to: "upstream-a" },
+        { from: "client-b", to: "upstream-a" },
+        { from: "client-c", to: "upstream-c" },
+      ] }),
+    }]);
+    const { container } = renderScreen();
+    const strip = await screen.findByTestId("account-stats-strip-cred-api-1");
+    const trigger = within(strip).getByText("2个模型");
+    expect(screen.queryByLabelText("模型映射详情")).not.toBeInTheDocument();
+    await userEvent.hover(trigger);
+
+    const detail = await screen.findByLabelText("模型映射详情");
+    expect(container).not.toContainElement(detail);
+    expect(detail).toHaveTextContent("client-a → upstream-a");
+    expect(detail).toHaveTextContent("client-b → upstream-a");
+    expect(detail).toHaveTextContent("client-c → upstream-c");
+    await userEvent.unhover(trigger);
+    await userEvent.hover(detail);
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    expect(detail).toBeInTheDocument();
+    await userEvent.unhover(detail);
+    await waitFor(() => expect(screen.queryByLabelText("模型映射详情")).not.toBeInTheDocument());
+  });
+
+  it("explains baseline models when hovering an account without mappings", async () => {
+    renderScreen();
+    const strip = await screen.findByTestId("account-stats-strip-cred-official-1");
+    await userEvent.hover(within(strip).getByText("0个模型"));
+
+    const detail = await screen.findByLabelText("模型映射详情");
+    expect(detail).toHaveTextContent("未配置模型映射");
+    expect(detail).toHaveTextContent("gpt-6-astra");
+  });
+
+  it("supports keyboard focus and dismisses account details with Escape and outside clicks", async () => {
+    renderScreen();
+    const strip = await screen.findByTestId("account-stats-strip-cred-api-1");
+    const trigger = within(strip).getByRole("button", { name: "1个模型" });
+    act(() => trigger.focus());
+    expect(await screen.findByLabelText("模型映射详情")).toHaveTextContent("gpt-5 → old-upstream");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByLabelText("模型映射详情")).not.toBeInTheDocument();
+    await userEvent.click(trigger);
+    expect(await screen.findByLabelText("模型映射详情")).toBeInTheDocument();
+    await userEvent.click(document.body);
+    expect(screen.queryByLabelText("模型映射详情")).not.toBeInTheDocument();
+  });
+
   it("no longer offers the removed model-list, request-stats and latency toggles", async () => {
     renderScreen();
     await screen.findByTestId("account-stats-strip-cred-official-1");

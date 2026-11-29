@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { createPortal } from "react-dom";
+import { AccountStatsPopover } from "../components/accounts/AccountStatsPopover";
 import { SupplierFilterSelect, supplierFilterClassName } from "../components/accounts/SupplierFilterSelect";
 import { SupplierFilterMenu, supplierFilterOptionClassName, supplierFilterSelectedClassName } from "../components/accounts/SupplierFilterMenu";
 import { ModalityAccessPanel, type MediaModality } from "../components/accounts/ModalityAccessPanel";
@@ -2137,13 +2138,15 @@ function credentialRequestStats(credential: RouteCredential) {
 function AccountStatsStrip({
   credential,
   modelMappings,
+  baselineModels,
   onEditConcurrency,
 }: {
   credential: RouteCredential;
   modelMappings: ModelMapping[];
+  baselineModels?: readonly string[];
   onEditConcurrency: () => void;
 }) {
-  const [detailOpen, setDetailOpen] = useState(false);
+  const displayMappings = expandDisplayModelMappings(credential.platform, modelMappings);
   const stats = credentialRequestStats(credential);
   const modelCount = new Set(
     modelMappings.map((mapping) => mapping.to.trim()).filter(Boolean),
@@ -2156,63 +2159,58 @@ function AccountStatsStrip({
       className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-stone-500"
       data-testid={`account-stats-strip-${credential.id}`}
     >
-      <span title={`已声明 ${modelCount} 个上游模型`}>{modelCount}个模型</span>
-      <span
-        className="relative"
-        onMouseEnter={() => setDetailOpen(true)}
-        onMouseLeave={() => setDetailOpen(false)}
+      <AccountStatsPopover label="模型映射详情" trigger={`${modelCount}个模型`} width={360}>
+        <p className="mb-1.5 text-[11px] font-semibold text-stone-950">完整模型映射</p>
+        {displayMappings.length > 0 ? (
+          <ul className="space-y-1 font-mono text-[10px] leading-5 text-stone-800">
+            {displayMappings.map((mapping, index) => (
+              <li key={`${mapping.alias}-${index}`}>
+                {mapping.alias} → {mapping.target}{mapping.label ? ` · ${mapping.label}` : ""}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-[10px] leading-5 text-stone-500">
+            {modelSummaryLine(credential.platform, modelMappings, baselineModels).title}
+          </p>
+        )}
+      </AccountStatsPopover>
+      <AccountStatsPopover
+        label="请求统计详情"
+        trigger={`成功率 ${stats.rateLabel}`}
+        triggerLabel={`成功率 ${stats.rateLabel} 详情`}
+        triggerClassName="font-semibold text-stone-700 hover:text-stone-950"
       >
-        <button
-          aria-label={`成功率 ${stats.rateLabel} 详情`}
-          className="rounded font-semibold text-stone-700 motion-control hover:text-stone-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-          onClick={() => setDetailOpen((current) => !current)}
-          type="button"
-        >
-          成功率 {stats.rateLabel}
-        </button>
-        <AnimatePresence>
-          {detailOpen ? (
-            <motion.div
-              aria-label="请求统计详情"
-              className="absolute right-0 top-1/2 z-40 w-64 -translate-y-1/2 rounded-xl border border-stone-200 bg-white/95 p-2.5 shadow-xl backdrop-blur"
-              exit={{ opacity: 0, scale: 0.97, y: -4 }}
-              initial={{ opacity: 0, scale: 0.97, y: -4 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ duration: 0.15 }}
-            >
-              <p className="mb-1.5 text-[11px] font-semibold text-stone-950">请求统计</p>
-              <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px]">
-                <dt className="text-stone-400">请求</dt>
-                <dd className="text-right font-mono text-stone-800">{stats.requestCount}</dd>
-                <dt className="text-stone-400">成功 / 失败</dt>
-                <dd className="text-right font-mono text-stone-800">
-                  {stats.successCount} / {stats.failureCount}
-                </dd>
-                <dt className="text-stone-400">成功率</dt>
-                <dd className="text-right font-mono text-stone-800">{stats.rateLabel}</dd>
-                <dt className="text-stone-400">最近耗时</dt>
-                <dd className="text-right font-mono text-stone-800">
-                  {credential.last_duration_ms == null ? "—" : formatRequestDuration(credential.last_duration_ms)}
-                </dd>
-                <dt className="text-stone-400">平均耗时</dt>
-                <dd className="text-right font-mono text-stone-800">
-                  {credential.avg_recent_duration_ms == null
-                    ? "—"
-                    : formatRequestDuration(credential.avg_recent_duration_ms)}
-                </dd>
-                <dt className="text-stone-400">输出速度</dt>
-                <dd className="text-right font-mono text-stone-800">
-                  {tps == null ? "—" : `${tps.toFixed(1)} tok/s`}
-                </dd>
-                <dt className="text-stone-400">并发</dt>
-                <dd className="text-right font-mono text-stone-800">
-                  {active}/{max}
-                </dd>
-              </dl>
-            </motion.div>
-          ) : null}
-        </AnimatePresence>
-      </span>
+        <p className="mb-1.5 text-[11px] font-semibold text-stone-950">请求统计</p>
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px]">
+          <dt className="text-stone-400">请求</dt>
+          <dd className="text-right font-mono text-stone-800">{stats.requestCount}</dd>
+          <dt className="text-stone-400">成功 / 失败</dt>
+          <dd className="text-right font-mono text-stone-800">
+            {stats.successCount} / {stats.failureCount}
+          </dd>
+          <dt className="text-stone-400">成功率</dt>
+          <dd className="text-right font-mono text-stone-800">{stats.rateLabel}</dd>
+          <dt className="text-stone-400">最近耗时</dt>
+          <dd className="text-right font-mono text-stone-800">
+            {credential.last_duration_ms == null ? "—" : formatRequestDuration(credential.last_duration_ms)}
+          </dd>
+          <dt className="text-stone-400">平均耗时</dt>
+          <dd className="text-right font-mono text-stone-800">
+            {credential.avg_recent_duration_ms == null
+              ? "—"
+              : formatRequestDuration(credential.avg_recent_duration_ms)}
+          </dd>
+          <dt className="text-stone-400">输出速度</dt>
+          <dd className="text-right font-mono text-stone-800">
+            {tps == null ? "—" : `${tps.toFixed(1)} tok/s`}
+          </dd>
+          <dt className="text-stone-400">并发</dt>
+          <dd className="text-right font-mono text-stone-800">
+            {active}/{max}
+          </dd>
+        </dl>
+      </AccountStatsPopover>
       <button
         aria-label={`当前并发 ${active}/${max}，点击修改`}
         className="rounded font-semibold text-stone-700 motion-control hover:text-stone-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
@@ -7780,6 +7778,7 @@ export function AccountsScreen({
                     <AccountStatsStrip
                       credential={credential}
                       modelMappings={modelMappings}
+                      baselineModels={credential.platform === "codex" ? routePoolQuery.data?.baseline_models : undefined}
                       onEditConcurrency={() => openQuickEditConcurrency(credential)}
                     />
                   );
