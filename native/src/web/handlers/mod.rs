@@ -4,16 +4,16 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::app_state::AppState;
-use crate::web::event_bridge::EventEmitter;
+use crate::core::quota_overview::get_quota_overview_core;
 use crate::core::sessions::{get_session_messages_core, list_sessions_core};
 use crate::core::settings::{get_settings_core, save_settings_core};
-use crate::core::usage_history::{
-    clear_response_bodies_core, compact_usage_history_core, get_usage_history_storage_core,
-};
 use crate::core::subscription_login::{
     detect_subscription_login, import_subscription_login_core, SubscriptionVendor,
 };
-use crate::core::quota_overview::get_quota_overview_core;
+use crate::core::traffic_replay::get_traffic_replay_events_core;
+use crate::core::usage_history::{
+    clear_response_bodies_core, compact_usage_history_core, get_usage_history_storage_core,
+};
 use crate::core::usage_overview::{export_usage_csv_core, get_usage_overview_core};
 use crate::core::usage_stats::{
     get_model_price_configs_core, get_session_usage_stats_core, reload_model_price_overrides_core,
@@ -40,7 +40,7 @@ use crate::models::route_pool::{
     CreateRoutePoolGroupInput, DeleteRoutePoolGroupInput, RouteModelsFetchRequest,
     RoutePoolModelTestRequest, RoutePoolRouteRequest, SetRoutePoolBaselineModelsInput,
     SetRoutePoolGroupMembersInput, SetRoutePoolMembersInput, SetRoutePoolModelModeInput,
-    UpdateRoutePoolGroupInput,
+    TrafficReplayCursor, UpdateRoutePoolGroupInput,
 };
 use crate::models::settings::AppSettings;
 use crate::services::batch_service::BatchService;
@@ -63,6 +63,7 @@ use crate::services::route_quota_service::RouteQuotaService;
 use crate::services::route_recovery_service::{RecoveryRule, RouteRecoveryService};
 use crate::services::route_relay_balance_service::RouteRelayBalanceService;
 use crate::services::target_service::TargetService;
+use crate::web::event_bridge::EventEmitter;
 use std::collections::HashMap;
 
 pub async fn dispatch_command(
@@ -598,6 +599,23 @@ pub async fn dispatch_command(
                 .and_then(|value| i32::try_from(value).ok());
             to_value(
                 get_usage_overview_core(&state.pool, since, page, page_size, utc_offset_minutes)
+                    .await
+                    .map_err(to_error)?,
+            )
+        }
+        "get_traffic_replay_events" => {
+            let since = required_string_arg(&args, "since")?;
+            let until = required_string_arg(&args, "until")?;
+            let cursor = match args.get("cursor") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(
+                    serde_json::from_value::<TrafficReplayCursor>(value.clone())
+                        .map_err(|error| invalid_argument("cursor", Some(error.to_string())))?,
+                ),
+            };
+            let limit = optional_i64_arg(&args, "limit")?;
+            to_value(
+                get_traffic_replay_events_core(&state.pool, since, until, cursor, limit)
                     .await
                     .map_err(to_error)?,
             )
@@ -1952,10 +1970,18 @@ mod tests {
             "platform":"codex", "display_name":"Pool fixture", "api_key":"sk-hidden-fixture",
             "base_url":"https://example.invalid/v1", "interface_format":"openai", "model_mappings_json":"[]"
         }})).await.unwrap();
-        dispatch_command(fixture.state.clone(), "set_route_pool_members", json!({"input":{
-            "platform":"codex", "account_ids":[credential["id"]]
-        }})).await.unwrap();
-        let result = dispatch_command(fixture.state, "get_route_proxy_pool_member_ids", json!({})).await.unwrap();
+        dispatch_command(
+            fixture.state.clone(),
+            "set_route_pool_members",
+            json!({"input":{
+                "platform":"codex", "account_ids":[credential["id"]]
+            }}),
+        )
+        .await
+        .unwrap();
+        let result = dispatch_command(fixture.state, "get_route_proxy_pool_member_ids", json!({}))
+            .await
+            .unwrap();
         assert_eq!(result, json!([credential["id"]]));
     }
 
@@ -1967,38 +1993,115 @@ mod tests {
             "base_url":"https://example.invalid/v1", "interface_format":"openai", "model_mappings_json":"[]"
         }})).await.unwrap();
         let id = credential["id"].as_str().unwrap();
-        let lease = fixture.state.route_proxy.activity().try_acquire("codex", id, 3).await.unwrap();
-        let result = dispatch_command(fixture.state.clone(), "list_route_proxy_account_summaries", json!({"platform":"codex"})).await.unwrap();
+        let lease = fixture
+            .state
+            .route_proxy
+            .activity()
+            .try_acquire("codex", id, 3)
+            .await
+            .unwrap();
+        let result = dispatch_command(
+            fixture.state.clone(),
+            "list_route_proxy_account_summaries",
+            json!({"platform":"codex"}),
+        )
+        .await
+        .unwrap();
         let row = &result.as_array().unwrap()[0];
         assert_eq!(row["active_request_count"], 1);
         assert_eq!(row["display_name"], "Summary Account");
         assert_eq!(row.as_object().unwrap().len(), 8);
-        for field in ["secret_payload_json", "config_json", "preview_json", "model_states", "email", "quota_remaining"] {
+        for field in [
+            "secret_payload_json",
+            "config_json",
+            "preview_json",
+            "model_states",
+            "email",
+            "quota_remaining",
+        ] {
             assert!(row.get(field).is_none(), "unexpected {field}");
         }
         assert!(!result.to_string().contains("sk-DO-NOT-EXPOSE"));
         drop(lease);
-        let result = dispatch_command(fixture.state.clone(), "list_route_proxy_account_summaries", json!({"platform":"claude"})).await.unwrap();
+        let result = dispatch_command(
+            fixture.state.clone(),
+            "list_route_proxy_account_summaries",
+            json!({"platform":"claude"}),
+        )
+        .await
+        .unwrap();
         assert_eq!(result[0]["active_request_count"], 0);
-        assert!(dispatch_command(fixture.state.clone(), "list_route_proxy_account_summaries", json!({"platform":"not-real"})).await.is_err());
+        assert!(dispatch_command(
+            fixture.state.clone(),
+            "list_route_proxy_account_summaries",
+            json!({"platform":"not-real"})
+        )
+        .await
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn traffic_replay_command_dispatches_a_safe_page_and_rejects_invalid_time() {
+        let fixture = test_state().await;
+        let page = dispatch_command(
+            fixture.state.clone(),
+            "get_traffic_replay_events",
+            json!({
+                "since": "2026-11-29T00:00:00Z",
+                "until": "2026-11-29T01:00:00Z",
+                "cursor": null,
+                "limit": 10
+            }),
+        )
+        .await
+        .expect("replay command");
+        assert_eq!(page, json!({ "events": [], "next_cursor": null }));
+
+        let invalid = dispatch_command(
+            fixture.state.clone(),
+            "get_traffic_replay_events",
+            json!({ "since": "not-a-timestamp", "until": "2026-11-29T01:00:00Z" }),
+        )
+        .await;
+        assert!(invalid.is_err());
     }
 
     #[tokio::test]
     async fn plugin_active_attempt_snapshot_is_read_only_and_survives_without_a_viewer() {
         let fixture = test_state().await;
         let registry = fixture.state.route_proxy.active_attempts();
-        let guard = registry.begin("request-fixture", "codex", Some("zcode"), "account-fixture", "Account");
-        let result = dispatch_command(fixture.state.clone(), "get_route_proxy_active_attempts", json!({}))
-            .await.expect("snapshot command");
+        let guard = registry.begin(
+            "request-fixture",
+            "codex",
+            Some("zcode"),
+            "account-fixture",
+            "Account",
+        );
+        let result = dispatch_command(
+            fixture.state.clone(),
+            "get_route_proxy_active_attempts",
+            json!({}),
+        )
+        .await
+        .expect("snapshot command");
         assert_eq!(result["active"][0]["client_key"], "zcode");
         assert_eq!(result["active"][0]["credential_id"], "account-fixture");
         assert!(result["epoch"].is_string());
         assert!(crate::database::repositories::route_proxy_key_repository::RouteProxyKeyRepository::list_all(&fixture.state.pool).await.unwrap().is_empty());
         drop(guard);
-        let result = dispatch_command(fixture.state.clone(), "get_route_proxy_active_attempts", json!({}))
-            .await.expect("empty snapshot");
+        let result = dispatch_command(
+            fixture.state.clone(),
+            "get_route_proxy_active_attempts",
+            json!({}),
+        )
+        .await
+        .expect("empty snapshot");
         assert!(result["active"].as_array().unwrap().is_empty());
-        assert!(!RouteProxyService::status(&fixture.state.route_proxy).await.running);
+        assert!(
+            !RouteProxyService::status(&fixture.state.route_proxy)
+                .await
+                .running
+        );
     }
 
     #[tokio::test]

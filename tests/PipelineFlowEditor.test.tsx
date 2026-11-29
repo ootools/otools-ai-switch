@@ -53,7 +53,7 @@ describe("PipelineFlowEditor compact settings", () => {
   it("shows one direction with ordered collapsed rows and parameter summaries", () => {
     render(<Harness />);
     expect(screen.getByRole("tab", { name: "请求方向" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "响应方向" })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("tab", { name: "响应与异常" })).toHaveAttribute("aria-selected", "false");
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "原样透传" })).toHaveLength(1);
     expect(pluginNames()).toHaveLength(4);
@@ -79,7 +79,7 @@ describe("PipelineFlowEditor compact settings", () => {
     render(<Harness />);
     await userEvent.click(screen.getByRole("button", { name: "配置 请求压缩" }));
     await userEvent.selectOptions(screen.getByLabelText("请求压缩 模式"), "off");
-    await userEvent.click(screen.getByRole("tab", { name: "响应方向" }));
+    await userEvent.click(screen.getByRole("tab", { name: "响应与异常" }));
     await userEvent.click(screen.getByRole("button", { name: "配置 响应清理" }));
     await userEvent.selectOptions(screen.getByLabelText("响应清理 模式"), "auto");
     await userEvent.click(screen.getByRole("tab", { name: "请求方向" }));
@@ -112,8 +112,8 @@ describe("PipelineFlowEditor compact settings", () => {
 
   it("adds a new third-party plugin only to the active direction", async () => {
     render(<Harness />);
-    await userEvent.click(screen.getByRole("tab", { name: "响应方向" }));
-    await userEvent.click(screen.getByRole("button", { name: "添加中间件" }));
+    await userEvent.click(screen.getByRole("tab", { name: "响应与异常" }));
+    await userEvent.click(within(screen.getByRole("region",{name:"响应内容"})).getByRole("button", { name: "添加中间件" }));
     expect(screen.queryByRole("button", { name: "添加 请求压缩" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "添加 自定义插件" }));
     expect(current().response.chain).toEqual([
@@ -161,11 +161,11 @@ describe("PipelineFlowEditor compact settings", () => {
   it("retains a lane's chain when passthrough is selected and reversed", async () => {
     render(<Harness />);
     await userEvent.click(screen.getByRole("button", { name: "原样透传" }));
-    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", {name:"请求方向插件"})).not.toBeInTheDocument();
     expect(screen.queryByLabelText("添加插件 - 请求方向")).not.toBeInTheDocument();
     expect(current().request.chain).toEqual(fixture().request.chain);
-    await userEvent.click(screen.getByRole("tab", { name: "响应方向" }));
-    expect(screen.getByRole("button", { name: "AI Switch 处理" })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(screen.getByRole("tab", { name: "响应与异常" }));
+    expect(within(screen.getByRole("region",{name:"响应内容"})).getByRole("button", { name: "AI Switch 处理" })).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(screen.getByRole("tab", { name: "请求方向" }));
     expect(screen.getByRole("button", { name: "原样透传" })).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(screen.getByRole("button", { name: "AI Switch 处理" }));
@@ -183,15 +183,15 @@ describe("PipelineFlowEditor compact settings", () => {
   it("supports arrow, Home and End navigation in the direction tabs", async () => {
     render(<Harness />);
     const request = screen.getByRole("tab", { name: "请求方向" });
-    const response = screen.getByRole("tab", { name: "响应方向" });
+    const response = screen.getByRole("tab", { name: "响应与异常" });
     request.focus();
     await userEvent.keyboard("{ArrowRight}");
     expect(response).toHaveFocus();
     expect(response).toHaveAttribute("aria-selected", "true");
     await userEvent.keyboard("{ArrowRight}");
-    expect(screen.getByRole("tab", { name: "失败恢复" })).toHaveFocus();
+    expect(request).toHaveFocus();
     await userEvent.keyboard("{End}");
-    expect(screen.getByRole("tab", { name: "失败恢复" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "响应与异常" })).toHaveFocus();
     await userEvent.keyboard("{Home}");
     expect(request).toHaveFocus();
   });
@@ -207,9 +207,9 @@ describe("PipelineFlowEditor compact settings", () => {
 it("keeps recovery independent and adds catalog defaults through search", async () => {
   const recovery: BuiltinPluginDescriptor = { id:"builtin.recovery.stream", name:"流式恢复", description:"断流后续接已输出的正文", lane:"recovery",kind:"schedule",stage:"policy",defaults:{stream_continue_max:2},config_fields:[{key:"stream_continue_max",label:"续接轮数",kind:"number"}] };
   render(<Harness initial={{version:2,request:{mode:"process",chain:[]},response:{mode:"process",chain:[]},recovery:{mode:"process",chain:[]}}} entries={[...catalog,recovery]} />);
-  await userEvent.click(screen.getByRole("tab",{name:"失败恢复"}));
+  await userEvent.click(screen.getByRole("tab",{name:"响应与异常"}));
   expect(screen.queryByText(recovery.description)).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button",{name:"添加中间件"}));
+  await userEvent.click(within(screen.getByRole("region",{name:"失败与中断"})).getByRole("button",{name:"添加中间件"}));
   await userEvent.type(screen.getByRole("searchbox",{name:"搜索中间件"}),"断流");
   await userEvent.click(screen.getByRole("button",{name:"添加 流式恢复"}));
   expect(current().recovery?.chain).toEqual([{id:recovery.id,enabled:true,config:{stream_continue_max:2}}]);
@@ -238,4 +238,26 @@ it("lets a descriptor edit request headers without a builtin ID", async()=>{
  expect(current().request.chain[0].config).toMatchObject({user_agent:expect.stringContaining("Mozilla/5.0"),headers:[{name:"X-Relay",value:"value",operation:"set"}]});
  await userEvent.selectOptions(screen.getByLabelText("外部请求头 请求头 1 操作"),"remove");
  expect(screen.queryByLabelText("外部请求头 请求头 1 值")).not.toBeInTheDocument();
+});
+
+it("groups error recovery under responses without coupling its switch to body transforms",async()=>{
+ const initial:PipelineConfig={version:2,request:{mode:"process",chain:[]},response:{mode:"process",chain:[]},recovery:{mode:"process",chain:[{id:"recover",enabled:true,config:{count:3}}]}};
+ const entry:BuiltinPluginDescriptor={id:"recover",name:"失败重试",description:"retry",lane:"recovery",kind:"schedule",config_fields:[]};
+ render(<Harness initial={initial} entries={[entry]}/>);
+ expect(screen.getAllByRole("tab")).toHaveLength(2);
+ expect(screen.queryByRole("tab",{name:"失败恢复"})).not.toBeInTheDocument();
+ await userEvent.click(screen.getByRole("tab",{name:"响应与异常"}));
+ expect(screen.getByRole("button",{name:"配置 失败重试"})).toBeInTheDocument();
+ const response=screen.getByRole("region",{name:"响应内容"});
+ await userEvent.click(within(response).getByRole("button",{name:"原样透传"}));
+ expect(current().response.mode).toBe("passthrough");
+ expect(current().recovery).toEqual(initial.recovery);
+});
+it("reorders recovery precedence without changing plugin configuration",async()=>{
+ const initial:PipelineConfig={version:2,request:{mode:"process",chain:[]},response:{mode:"process",chain:[]},recovery:{mode:"process",chain:[{id:"first",enabled:true,config:{opaque:1}},{id:"second",enabled:true,config:{opaque:2}}]}};
+ const entries=["first","second"].map(id=>({id,name:id,description:"recovery",lane:"recovery" as const,kind:"schedule" as const,stage:"policy",config_fields:[]}));
+ render(<Harness initial={initial} entries={entries}/>);
+ await userEvent.click(screen.getByRole("button",{name:"配置 second"}));
+ await userEvent.click(screen.getByRole("button",{name:"上移 second"}));
+ expect(current().recovery?.chain).toEqual([initial.recovery!.chain[1],initial.recovery!.chain[0]]);
 });

@@ -433,7 +433,8 @@ mod payload_started_tests {
         let content = "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hi\"},\"finish_reason\":null}]}\n\n";
         let reasoning = "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"thinking\"},\"finish_reason\":null}]}\n\n";
         let tool_call = "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0}]},\"finish_reason\":null}]}\n\n";
-        let finished = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n";
+        let finished =
+            "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n";
         assert!(!sse_is_chat_role_prelude(content.as_bytes()));
         assert!(!sse_is_chat_role_prelude(reasoning.as_bytes()));
         assert!(!sse_is_chat_role_prelude(tool_call.as_bytes()));
@@ -473,7 +474,8 @@ mod payload_started_tests {
         let created = "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\"}}\n\n";
         let failed = "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_1\",\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"The system is currently experiencing high demand\"}}}\n\n";
         let output = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n";
-        let completed = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n";
+        let completed =
+            "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n";
         let chat = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n";
         for frame in [failed, output, completed, chat] {
             assert!(!sse_is_responses_prelude(
@@ -1241,22 +1243,32 @@ mod tests {
 
     #[test]
     fn first_content_ignores_preludes_and_accepts_all_three_dialects() {
-        let prelude: Value = serde_json::from_str(r#"{"type":"response.created","response":{"id":"r1"}}"#).unwrap();
+        let prelude: Value =
+            serde_json::from_str(r#"{"type":"response.created","response":{"id":"r1"}}"#).unwrap();
         assert!(content_text_in_frame(&prelude).is_none());
 
-        let reasoning: Value = serde_json::from_str(r#"{"type":"response.reasoning_summary_text.delta","delta":"think"}"#).unwrap();
+        let reasoning: Value = serde_json::from_str(
+            r#"{"type":"response.reasoning_summary_text.delta","delta":"think"}"#,
+        )
+        .unwrap();
         assert!(content_text_in_frame(&reasoning).is_some());
 
-        let responses: Value = serde_json::from_str(r#"{"type":"response.output_text.delta","delta":"hi"}"#).unwrap();
+        let responses: Value =
+            serde_json::from_str(r#"{"type":"response.output_text.delta","delta":"hi"}"#).unwrap();
         assert!(content_text_in_frame(&responses).is_some());
 
-        let chat: Value = serde_json::from_str(r#"{"choices":[{"delta":{"content":"hi"}}]}"#).unwrap();
+        let chat: Value =
+            serde_json::from_str(r#"{"choices":[{"delta":{"content":"hi"}}]}"#).unwrap();
         assert!(content_text_in_frame(&chat).is_some());
 
-        let anthropic: Value = serde_json::from_str(r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}"#).unwrap();
+        let anthropic: Value = serde_json::from_str(
+            r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}"#,
+        )
+        .unwrap();
         assert!(content_text_in_frame(&anthropic).is_some());
 
-        let empty: Value = serde_json::from_str(r#"{"choices":[{"delta":{"content":""}}]}"#).unwrap();
+        let empty: Value =
+            serde_json::from_str(r#"{"choices":[{"delta":{"content":""}}]}"#).unwrap();
         assert!(content_text_in_frame(&empty).is_none());
     }
 

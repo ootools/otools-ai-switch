@@ -1,6 +1,6 @@
 use super::{
-    existing_text, generated_invalid, invalid_existing_config, route_proxy_key_matches, ClientModel,
-    RouteConfigInput, TargetAdapter, TargetInspection,
+    existing_text, generated_invalid, invalid_existing_config, route_proxy_key_matches,
+    ClientModel, RouteConfigInput, TargetAdapter, TargetInspection,
 };
 use crate::{error::AppError, models::platform::PlatformId};
 use serde_json::{json, Map, Value};
@@ -274,8 +274,7 @@ impl TargetAdapter for QoderCliAdapter {
     }
 
     fn resolve_path(&self, home: &Path) -> PathBuf {
-        home.join(self.flavor.config_dir())
-            .join("settings.json")
+        home.join(self.flavor.config_dir()).join("settings.json")
     }
 
     fn render(
@@ -584,7 +583,8 @@ mod tests {
             .render(Path::new("settings.json"), None, &input)
             .expect("render");
         let json: Value = serde_json::from_slice(&bytes).expect("valid JSON");
-        let thinking = &json["providers"]["ai-switch-codex"]["models"][0]["capabilities"]["thinking"];
+        let thinking =
+            &json["providers"]["ai-switch-codex"]["models"][0]["capabilities"]["thinking"];
 
         assert_eq!(
             thinking["supportedEffortLevels"],
@@ -804,16 +804,16 @@ mod tests {
             with_alias.route_proxy_key = format!("{CODEX_KEY}.qoder_cli");
             with_alias.route_proxy_key_aliases = vec!["sk-ai-switch-previous".to_string()];
             let bytes = codex_adapter()
-                .render(Path::new("settings.json"), Some(existing.as_bytes()), &with_alias)
+                .render(
+                    Path::new("settings.json"),
+                    Some(existing.as_bytes()),
+                    &with_alias,
+                )
                 .expect("render");
             let json: Value = serde_json::from_slice(&bytes).expect("valid JSON");
             let providers = json["providers"].as_object().expect("providers");
 
-            assert_eq!(
-                providers.len(),
-                1,
-                "no duplicate for {configured}: {json}"
-            );
+            assert_eq!(providers.len(), 1, "no duplicate for {configured}: {json}");
             assert_eq!(
                 json["providers"]["my-proxy"]["apiKey"],
                 format!("{CODEX_KEY}.qoder_cli")

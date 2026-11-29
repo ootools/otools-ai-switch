@@ -120,7 +120,10 @@ fn speed_stats(rows: &[UsageOverviewRow]) -> UsageOverviewSpeed {
         let Some(duration_ms) = row.duration_ms.filter(|value| *value >= 0) else {
             continue;
         };
-        if let Some(ttft_ms) = row.ttft_ms.filter(|value| *value >= 0 && *value <= duration_ms) {
+        if let Some(ttft_ms) = row
+            .ttft_ms
+            .filter(|value| *value >= 0 && *value <= duration_ms)
+        {
             ttft_samples.push(ttft_ms);
             let generation_ms = duration_ms - ttft_ms;
             if generation_ms > 0 && row.output_tokens > 0 {
@@ -1069,8 +1072,7 @@ pub async fn export_usage_csv(
     until: Option<&str>,
     window: TimeWindow,
 ) -> Result<UsageCsv, AppError> {
-    let proxy_rows =
-        RoutePoolRepository::list_request_events_in_window(pool, since, until).await?;
+    let proxy_rows = RoutePoolRepository::list_request_events_in_window(pool, since, until).await?;
     let (session_entries, _scanned, _truncated) =
         tokio::task::spawn_blocking(move || session_usage_service::collect_session_entries(window))
             .await
@@ -1186,8 +1188,6 @@ mod tests {
 
     #[test]
     fn speed_stats_exclude_transcripts_failures_and_zero_output() {
-
-
         let mut samples = Vec::new();
         for (index, ttft, output) in [(0, 100, 100), (1, 200, 200), (2, 300, 300)] {
             let mut row = proxy_only_row(priced_proxy_row(index, None));

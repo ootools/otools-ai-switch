@@ -213,11 +213,7 @@ impl TargetAdapter for JsonAgentAdapter {
                 .claude_env
                 .auto_compact_window
                 .map(|window| window.to_string());
-            set_or_remove(
-                env,
-                CLAUDE_AUTO_COMPACT_WINDOW_ENV_KEY,
-                compact.as_deref(),
-            );
+            set_or_remove(env, CLAUDE_AUTO_COMPACT_WINDOW_ENV_KEY, compact.as_deref());
             set_or_remove(
                 env,
                 CLAUDE_SUBAGENT_MODEL_ENV_KEY,

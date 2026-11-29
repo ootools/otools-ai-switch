@@ -192,12 +192,14 @@ mod tests {
     }
 
     #[test]
-    fn drops_every_encrypted_carrier_case_insensitively() {        let request = json!({"input": [{
+    fn drops_every_encrypted_carrier_case_insensitively() {
+        let request = json!({"input": [{
             "type": "reasoning", "id": "rs_1",
             "encrypted_content": "a", "EncryptedReasoning": "b", "encrypted": "c"
         }]});
         let value: Value =
-            serde_json::from_slice(&strip(&serde_json::to_vec(&request).unwrap()).unwrap()).unwrap();
+            serde_json::from_slice(&strip(&serde_json::to_vec(&request).unwrap()).unwrap())
+                .unwrap();
         assert_eq!(value, json!({"input": [{"type": "reasoning"}]}));
     }
 
@@ -205,7 +207,8 @@ mod tests {
     fn a_reference_with_extra_fields_survives_without_its_id() {
         let request = json!({"input": [{"type": "item_reference", "id": "rs_1", "note": "keep"}]});
         let value: Value =
-            serde_json::from_slice(&strip(&serde_json::to_vec(&request).unwrap()).unwrap()).unwrap();
+            serde_json::from_slice(&strip(&serde_json::to_vec(&request).unwrap()).unwrap())
+                .unwrap();
         assert_eq!(
             value,
             json!({"input": [{"type": "item_reference", "note": "keep"}]})
@@ -223,7 +226,10 @@ mod tests {
             &br#"{"input":[null,7,{"role":"user","content":"hello"}]}"#[..],
             &br#"{"input":[{"type":"message","role":"user","content":"hello"}],"tools":[]}"#[..],
         ] {
-            assert!(strip(request).is_none(), "unexpected rewrite for {request:?}");
+            assert!(
+                strip(request).is_none(),
+                "unexpected rewrite for {request:?}"
+            );
         }
     }
 }

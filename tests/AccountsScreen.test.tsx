@@ -598,11 +598,11 @@ describe("AccountsScreen", () => {
     await userEvent.click(screen.getByRole("button", { name: "编辑 Team Account" }));
 
     await userEvent.click(await screen.findByRole("tab", { name: "请求处理" }));
-    expect(screen.getAllByRole("button", { name: "原样透传" })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "AI Switch 处理" })).toHaveLength(1);
-    expect(screen.getByRole("tab", { name: "失败恢复" })).toHaveAttribute("aria-selected", "true");
-    await userEvent.click(screen.getByRole("tab", { name: "响应方向" }));
-    expect(screen.getByRole("tab", { name: "响应方向" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("button", { name: "原样透传" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "AI Switch 处理" })).toHaveLength(2);
+    expect(screen.getByRole("tab", { name: "响应与异常" })).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(screen.getByRole("tab", { name: "响应与异常" }));
+    expect(screen.getByRole("tab", { name: "响应与异常" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getAllByText("智能体").length).toBeGreaterThan(0);
     expect(screen.getAllByText("供应商").length).toBeGreaterThan(0);
   });
@@ -1694,6 +1694,10 @@ describe("AccountsScreen", () => {
       await Promise.resolve();
     });
     expect(screen.getByText("已更新额度（codex.default_wham_usage）")).toBeInTheDocument();
+    const quotaToast = screen.getByTestId("quota-refresh-toast");
+    const floatingNotices = quotaToast.closest('[data-testid="floating-operation-notices"]');
+    expect(floatingNotices).toHaveClass("fixed");
+    expect(floatingNotices?.closest('[data-testid="account-workspace-scroll-region"]')).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2999);
     });
@@ -3214,6 +3218,54 @@ describe("AccountsScreen", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "编辑 Relay source" })).not.toBeInTheDocument());
   });
 
+  it("expands keyword search and sends it to the paginated account query", async () => {
+    vi.mocked(listRouteCredentialPage).mockImplementation(async (input) => {
+      const keyword = input.keyword?.trim().toLocaleLowerCase() ?? "";
+      const items = credentialsFixture.filter((credential) => [
+        credential.display_name,
+        credential.email,
+        credential.provider,
+        credential.batch_name,
+      ].some((value) => value?.toLocaleLowerCase().includes(keyword)));
+      return {
+        items,
+        total: items.length,
+        page: input.page,
+        page_count: Math.max(1, Math.ceil(items.length / input.page_size)),
+        page_size: input.page_size,
+        previous_page_account_id: null,
+        next_page_account_id: null,
+        filter_options: [],
+        official_account_count: items.filter((credential) => credential.kind === "official").length,
+      };
+    });
+    renderScreen();
+    await screen.findByText("Team Account");
+
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "搜索账号" }));
+    const search = screen.getByRole("searchbox", { name: "账号关键词" });
+    expect(search).toHaveFocus();
+    await userEvent.type(search, " team@example.com ");
+
+    await waitFor(() =>
+      expect(listRouteCredentialPage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ keyword: "team@example.com", page: 1 }),
+      ),
+    );
+    expect(await screen.findByRole("button", { name: "编辑 Team Account" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "编辑 API Account" })).not.toBeInTheDocument();
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "搜索账号" })).toHaveFocus();
+    await waitFor(() =>
+      expect(listRouteCredentialPage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ keyword: null, page: 1 }),
+      ),
+    );
+  });
+
   it("filters the server query through a collapsed provider and restores it after resize", async () => {
     let width = 190;
     const resizeCallbacks = new Set<ResizeObserverCallback>();
@@ -3856,6 +3908,7 @@ describe("AccountsScreen", () => {
       "agentrouter-claude",
     );
 
+    await userEvent.click(screen.getByRole("tab", { name: "ClaudeCode 专用映射" }));
     expect(screen.getByLabelText("Base URL")).toHaveValue("https://ps.air-outer.com");
     expect(screen.getByLabelText("API 账号名称")).toHaveValue("AgentRouter Claude");
     // All six role rows, including Subagent and the catch-all.
@@ -3876,6 +3929,7 @@ describe("AccountsScreen", () => {
       "gorouter-claude",
     );
 
+    await userEvent.click(screen.getByRole("tab", { name: "ClaudeCode 专用映射" }));
     expect(screen.getByLabelText("Base URL")).toHaveValue("https://gorouter.app");
     expect(screen.getByLabelText("API 账号名称")).toHaveValue("GoRouter");
     for (const row of [1, 2, 3, 4, 5, 6]) {
@@ -3980,6 +4034,64 @@ describe("AccountsScreen", () => {
     expect(screen.getByLabelText("API Key")).toHaveValue("sk-from-file-123456");
   });
 
+  it("shows both mapping tabs for Claude Code accounts on the OpenAI protocol and defaults to generic mappings", async () => {
+    renderScreen("claude");
+
+    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
+    await userEvent.click(screen.getByRole("button", { name: "API 账号" }));
+    await userEvent.selectOptions(screen.getByLabelText("接口格式"), "openai");
+
+    await userEvent.type(screen.getByLabelText("API 账号名称"), "OpenAI Claude API");
+    await userEvent.type(screen.getByLabelText("API Key"), "sk-openai-claude");
+
+    expect(screen.getByLabelText("接口格式")).toHaveValue("openai");
+    expect(screen.getByRole("tab", { name: "通用映射" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "ClaudeCode 专用映射" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "新增映射" }));
+    expect(screen.getByLabelText("请求模型 1").tagName).toBe("INPUT");
+    await userEvent.type(screen.getByLabelText("请求模型 1"), "local-model");
+    await userEvent.type(screen.getByLabelText("上游模型 1"), "provider-model");
+    await userEvent.click(screen.getByRole("button", { name: "保存账号" }));
+
+    await waitFor(() => expect(createApiRouteCredential).toHaveBeenCalled());
+    const input = vi.mocked(createApiRouteCredential).mock.calls[0][0];
+    expect(input.model_mappings_json).toBe("[{\"from\":\"local-model\",\"to\":\"provider-model\"}]");
+  });
+
+  it("shows both mapping tabs for every protocol and keeps generic rows in the original editor", async () => {
+    renderScreen("claude");
+
+    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
+    await userEvent.click(screen.getByRole("button", { name: "API 账号" }));
+
+    await userEvent.type(screen.getByLabelText("API 账号名称"), "Generic Claude API");
+    await userEvent.type(screen.getByLabelText("API Key"), "sk-generic");
+
+    expect(screen.getByLabelText("接口格式")).toHaveValue("anthropic");
+    expect(screen.getByRole("tab", { name: "通用映射" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "ClaudeCode 专用映射" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("显示名称 1")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "新增映射" }));
+    expect(screen.getByLabelText("请求模型 1").tagName).toBe("INPUT");
+    await userEvent.type(screen.getByLabelText("请求模型 1"), "generic-model");
+    await userEvent.type(screen.getByLabelText("上游模型 1"), "provider-generic");
+
+    for (const protocol of ["openai", "openai-responses", "gemini", "anthropic"]) {
+      await userEvent.selectOptions(screen.getByLabelText("接口格式"), protocol);
+      expect(screen.getByRole("tab", { name: "通用映射" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: "ClaudeCode 专用映射" })).toBeInTheDocument();
+      expect(screen.getByLabelText("请求模型 1")).toHaveValue("generic-model");
+    }
+
+    await userEvent.click(screen.getByRole("tab", { name: "ClaudeCode 专用映射" }));
+    expect(screen.getByLabelText("显示名称 1")).toHaveValue("Sonnet");
+    await userEvent.click(screen.getByRole("tab", { name: "通用映射" }));
+    expect(screen.getByLabelText("请求模型 1").tagName).toBe("INPUT");
+    expect(screen.getByLabelText("请求模型 1")).toHaveValue("generic-model");
+    expect(screen.queryByLabelText("显示名称 1")).not.toBeInTheDocument();
+  });
   it("shows Claude role templates without saving empty mappings", async () => {
     renderScreen("claude");
 
@@ -3990,6 +4102,7 @@ describe("AccountsScreen", () => {
     await userEvent.clear(screen.getByLabelText("Base URL"));
     await userEvent.type(screen.getByLabelText("Base URL"), "https://api.anthropic.test");
     await userEvent.selectOptions(screen.getByLabelText("接口格式"), "anthropic");
+    await userEvent.click(screen.getByRole("tab", { name: "ClaudeCode 专用映射" }));
     expect(screen.getByLabelText("显示名称 1")).toHaveValue("Sonnet");
     expect(screen.getByLabelText("显示名称 2")).toHaveValue("Opus");
     expect(screen.getByLabelText("显示名称 3")).toHaveValue("Fable");
@@ -4023,6 +4136,7 @@ describe("AccountsScreen", () => {
     await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
     await userEvent.click(screen.getByRole("button", { name: "API 账号" }));
 
+    await userEvent.click(screen.getByRole("tab", { name: "ClaudeCode 专用映射" }));
     // The four /model-menu roles keep positions 1-4.
     expect(screen.getByLabelText("显示名称 1")).toHaveValue("Sonnet");
     expect(screen.getByLabelText("显示名称 4")).toHaveValue("Haiku");
@@ -4053,6 +4167,7 @@ describe("AccountsScreen", () => {
     await userEvent.click(screen.getByRole("button", { name: "API 账号" }));
     await userEvent.type(screen.getByLabelText("API 账号名称"), "Claude API");
     await userEvent.type(screen.getByLabelText("API Key"), "sk-claude");
+    await userEvent.click(screen.getByRole("tab", { name: "ClaudeCode 专用映射" }));
     await userEvent.clear(screen.getByLabelText("Base URL"));
     await userEvent.type(screen.getByLabelText("Base URL"), "https://api.anthropic.test");
     await userEvent.selectOptions(screen.getByLabelText("接口格式"), "anthropic");
@@ -4079,6 +4194,7 @@ describe("AccountsScreen", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
     await userEvent.click(screen.getByRole("button", { name: "API 账号" }));
+    await userEvent.click(screen.getByRole("tab", { name: "ClaudeCode 专用映射" }));
     await userEvent.type(screen.getByLabelText("上游模型 1"), "provider-sonnet");
 
     // Touching one row pushes every synthesized row into state; the hint must
@@ -4291,6 +4407,7 @@ describe("AccountsScreen", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
     await userEvent.click(screen.getByRole("button", { name: "API 账号" }));
+    await userEvent.click(screen.getByRole("tab", { name: "ClaudeCode 专用映射" }));
     // The Claude tab renders its six fixed role slots up front; no extra row is
     // needed to inspect which capability controls this editor exposes.
 
@@ -4474,6 +4591,7 @@ describe("AccountsScreen", () => {
     await userEvent.click(screen.getByRole("button", { name: "API 账号" }));
     await userEvent.type(screen.getByLabelText("API 账号名称"), "Claude 1M API");
     await userEvent.type(screen.getByLabelText("API Key"), "sk-claude");
+    await userEvent.click(screen.getByRole("tab", { name: "ClaudeCode 专用映射" }));
     await userEvent.clear(screen.getByLabelText("Base URL"));
     await userEvent.type(screen.getByLabelText("Base URL"), "https://api.anthropic.test");
     await userEvent.selectOptions(screen.getByLabelText("接口格式"), "anthropic");
@@ -4516,6 +4634,7 @@ describe("AccountsScreen", () => {
 
     renderScreen("claude");
     await userEvent.click(await screen.findByRole("button", { name: "编辑 Claude Capability API" }));
+    await userEvent.click(screen.getByRole("tab", { name: "ClaudeCode 专用映射" }));
     // Toggle a field that triggers the template-row rebuild.
     await userEvent.click(screen.getByLabelText("声明支持 1M 1"));
     await userEvent.click(screen.getByRole("button", { name: "保存修改" }));
@@ -5900,6 +6019,10 @@ describe("AccountsScreen", () => {
       }),
     );
     expect(await screen.findByText("真实生成测试：通过")).toBeInTheDocument();
+    const testResult = screen.getByLabelText("真实生成测试结果");
+    const floatingNotices = testResult.closest('[data-testid="floating-operation-notices"]');
+    expect(floatingNotices).toHaveClass("fixed");
+    expect(floatingNotices?.closest('[data-testid="account-workspace-scroll-region"]')).toBeNull();
   });
 
   it("defaults Codex model tests to responses", async () => {

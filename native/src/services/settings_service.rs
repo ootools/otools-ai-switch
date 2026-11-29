@@ -107,9 +107,6 @@ mod tests {
         // Opt-in switch, so a round trip that lost it would read back as the
         // default and quietly rewrite Codex with a bearer token again.
         assert!(loaded.codex_keep_login_state);
-        assert_eq!(
-            loaded.proxy_url.as_deref(),
-            Some("http://127.0.0.1:7890")
-        );
+        assert_eq!(loaded.proxy_url.as_deref(), Some("http://127.0.0.1:7890"));
     }
 }

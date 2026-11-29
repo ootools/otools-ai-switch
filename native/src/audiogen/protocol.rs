@@ -194,7 +194,12 @@ pub enum SpeechStreamFormat {
 
 impl SpeechStreamFormat {
     fn parse(value: Option<&str>) -> Result<Self, String> {
-        match value.unwrap_or("audio").trim().to_ascii_lowercase().as_str() {
+        match value
+            .unwrap_or("audio")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
             "audio" => Ok(Self::Audio),
             "sse" => Ok(Self::Sse),
             format => Err(format!("Unsupported speech stream format '{format}'")),
@@ -229,17 +234,15 @@ pub fn prepare_speech_request(
     body: &[u8],
 ) -> Result<PreparedSpeechRequest, String> {
     validate_speech_request(dialect, body)?;
-    let value: Value = serde_json::from_slice(body)
-        .map_err(|error| format!("Invalid speech request: {error}"))?;
+    let value: Value =
+        serde_json::from_slice(body).map_err(|error| format!("Invalid speech request: {error}"))?;
     let object = value
         .as_object()
         .ok_or_else(|| "Speech request must be a JSON object".to_string())?;
-    let response_format = SpeechAudioFormat::parse(
-        object.get("response_format").and_then(Value::as_str),
-    )?;
-    let stream_format = SpeechStreamFormat::parse(
-        object.get("stream_format").and_then(Value::as_str),
-    )?;
+    let response_format =
+        SpeechAudioFormat::parse(object.get("response_format").and_then(Value::as_str))?;
+    let stream_format =
+        SpeechStreamFormat::parse(object.get("stream_format").and_then(Value::as_str))?;
 
     if dialect == AudioDialect::OpenAi {
         return Ok(PreparedSpeechRequest {
@@ -367,8 +370,8 @@ fn hex_nibble(value: u8) -> Result<u8, String> {
 /// `voice` 是各家私有的（OpenAI 的 `alloy`、MiniMax 的 `voice_id`、ElevenLabs 的
 /// URL 段），统一词表是自找的抽象泄漏，缺了就让上游去报错。
 pub fn validate_speech_request(dialect: AudioDialect, body: &[u8]) -> Result<usize, String> {
-    let value: Value = serde_json::from_slice(body)
-        .map_err(|error| format!("Invalid speech request: {error}"))?;
+    let value: Value =
+        serde_json::from_slice(body).map_err(|error| format!("Invalid speech request: {error}"))?;
     let object = value
         .as_object()
         .ok_or_else(|| "Speech request must be a JSON object".to_string())?;
@@ -483,11 +486,24 @@ impl MultipartForm {
     /// 没有这个字段时返回 `None` —— 调用方应当保持原请求体不变。
     pub fn rewrite_field(&self, name: &str, value: &str) -> Option<RebuiltMultipart> {
         let index = self.parts.iter().position(|part| part.name == name)?;
-        let payloads: Vec<&[u8]> = self.parts.iter().enumerate().map(|(at, part)| {
-            if at == index { value.as_bytes() } else { part.payload.as_slice() }
-        }).collect();
+        let payloads: Vec<&[u8]> = self
+            .parts
+            .iter()
+            .enumerate()
+            .map(|(at, part)| {
+                if at == index {
+                    value.as_bytes()
+                } else {
+                    part.payload.as_slice()
+                }
+            })
+            .collect();
         let mut boundary = "ai-switch-form".to_string();
-        while payloads.iter().any(|payload| payload.windows(boundary.len()).any(|bytes| bytes == boundary.as_bytes())) {
+        while payloads.iter().any(|payload| {
+            payload
+                .windows(boundary.len())
+                .any(|bytes| bytes == boundary.as_bytes())
+        }) {
             boundary = format!("ai-switch-{}", uuid::Uuid::new_v4().simple());
         }
         let mut body = Vec::new();
@@ -529,10 +545,14 @@ pub fn parse_multipart(body: &[u8], boundary: &str) -> Result<MultipartForm, Str
             .windows(delimiter.len())
             .enumerate()
             .find(|(at, window)| {
-                if *window != delimiter.as_bytes() { return false; }
+                if *window != delimiter.as_bytes() {
+                    return false;
+                }
                 let suffix = &body[segment_start + at + delimiter.len()..];
                 suffix.starts_with(b"\r\n")
-                    || suffix.strip_prefix(b"--").is_some_and(|rest| rest.is_empty() || rest.starts_with(b"\r\n"))
+                    || suffix
+                        .strip_prefix(b"--")
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"\r\n"))
             })
             .map(|(at, _)| segment_start + at)
             .ok_or_else(|| "Multipart body is missing a closing boundary".to_string())?;
@@ -546,9 +566,13 @@ pub fn parse_multipart(body: &[u8], boundary: &str) -> Result<MultipartForm, Str
             .ok_or_else(|| "Multipart part is missing its header block".to_string())?;
         let head = segment[..head_end].to_vec();
         let payload = segment[head_end..].to_vec();
-        let name = part_name(&head)
-            .ok_or_else(|| "Multipart part is missing a form name".to_string())?;
-        parts.push(MultipartPart { head, payload, name });
+        let name =
+            part_name(&head).ok_or_else(|| "Multipart part is missing a form name".to_string())?;
+        parts.push(MultipartPart {
+            head,
+            payload,
+            name,
+        });
         cursor = segment_end + delimiter.len();
     }
     if parts.is_empty() {
@@ -590,8 +614,9 @@ fn part_name(head: &[u8]) -> Option<String> {
 /// 里。校验只看路由与计费真正依赖的这两个字段，其余（`language` / `prompt` /
 /// `response_format` / `temperature` …）一律原样透传，缺了让上游去报错。
 pub fn validate_transcribe_request(content_type: &str, body: &[u8]) -> Result<String, String> {
-    let boundary = multipart_boundary(content_type)
-        .ok_or_else(|| "Transcription request must be multipart/form-data with a boundary".to_string())?;
+    let boundary = multipart_boundary(content_type).ok_or_else(|| {
+        "Transcription request must be multipart/form-data with a boundary".to_string()
+    })?;
     let form = parse_multipart(body, boundary)?;
     let model = form
         .field("model")
@@ -673,7 +698,10 @@ mod tests {
         assert_eq!(prepared.response_format, SpeechAudioFormat::Wav);
         assert_eq!(prepared.stream_format, SpeechStreamFormat::Audio);
         assert_eq!(prepared.response_format.content_type(), "audio/wav");
-        assert_eq!(validate_speech_request(AudioDialect::MiniMax, &request), Ok(5));
+        assert_eq!(
+            validate_speech_request(AudioDialect::MiniMax, &request),
+            Ok(5)
+        );
     }
 
     #[test]
@@ -771,7 +799,10 @@ mod tests {
             br#"{"base_resp":{"status_code":1004,"status_msg":"insufficient balance"}}"#,
         )
         .expect_err("provider-level failures are not audio");
-        assert!(error.contains("1004") && error.contains("insufficient balance"), "{error}");
+        assert!(
+            error.contains("1004") && error.contains("insufficient balance"),
+            "{error}"
+        );
     }
 
     /// 中文必须按**字符**数，不是字节数。
@@ -866,9 +897,7 @@ mod tests {
     fn sample_multipart(model: &str) -> Vec<u8> {
         let mut body = Vec::new();
         body.extend_from_slice(format!("--{MP_BOUNDARY}\r\n").as_bytes());
-        body.extend_from_slice(
-            b"Content-Disposition: form-data; name=\"model\"\r\n\r\n",
-        );
+        body.extend_from_slice(b"Content-Disposition: form-data; name=\"model\"\r\n\r\n");
         body.extend_from_slice(model.as_bytes());
         body.extend_from_slice(b"\r\n");
         body.extend_from_slice(format!("--{MP_BOUNDARY}\r\n").as_bytes());
@@ -914,13 +943,10 @@ mod tests {
         let rewritten = form
             .rewrite_field("model", "upstream-whisper")
             .expect("model field exists");
-        let rebuilt = parse_multipart(&rewritten.body, &rewritten.boundary)
-            .expect("rebuilt body parses");
+        let rebuilt =
+            parse_multipart(&rewritten.body, &rewritten.boundary).expect("rebuilt body parses");
         assert_eq!(rebuilt.field("model").as_deref(), Some("upstream-whisper"));
-        assert_eq!(
-            rebuilt.parts_file_bytes(),
-            [0x00, 0xff, b'-', b'-', 0x7f],
-        );
+        assert_eq!(rebuilt.parts_file_bytes(), [0x00, 0xff, b'-', b'-', 0x7f],);
     }
 
     #[test]
@@ -929,7 +955,8 @@ mod tests {
         let file = b"binary\r\n--ai-switch-form\r\nstill audio".to_vec();
         form.parts[1].payload = file.clone();
         let rebuilt = form.rewrite_field("model", "upstream-whisper").unwrap();
-        let parsed = parse_multipart(&rebuilt.body, &rebuilt.boundary).expect("collision-free rebuilt form");
+        let parsed =
+            parse_multipart(&rebuilt.body, &rebuilt.boundary).expect("collision-free rebuilt form");
         assert_eq!(parsed.parts_file_bytes(), file);
         assert_eq!(parsed.field("model").as_deref(), Some("upstream-whisper"));
     }
@@ -938,7 +965,8 @@ mod tests {
     fn multipart_parser_keeps_boundary_prefixes_inside_audio_bytes() {
         let payload = format!("audio\r\n--{MP_BOUNDARY}-suffix\r\nmore audio");
         let body = format!("--{MP_BOUNDARY}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n--{MP_BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.mp3\"\r\n\r\n{payload}\r\n--{MP_BOUNDARY}--\r\n");
-        let parsed = parse_multipart(body.as_bytes(), MP_BOUNDARY).expect("prefix is not a delimiter line");
+        let parsed =
+            parse_multipart(body.as_bytes(), MP_BOUNDARY).expect("prefix is not a delimiter line");
         assert_eq!(parsed.parts_file_bytes(), payload.as_bytes());
     }
 
@@ -971,7 +999,9 @@ mod tests {
         // 没有 file 段 / 空文件段 → 拒绝
         let mut no_file = Vec::new();
         no_file.extend_from_slice(format!("--{MP_BOUNDARY}\r\n").as_bytes());
-        no_file.extend_from_slice(b"Content-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n");
+        no_file.extend_from_slice(
+            b"Content-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n",
+        );
         no_file.extend_from_slice(format!("--{MP_BOUNDARY}--\r\n").as_bytes());
         assert!(validate_transcribe_request(&content_type, &no_file).is_err());
         // 不是 multipart → 拒绝
@@ -987,7 +1017,10 @@ mod tests {
             Some("whisper-1".to_string())
         );
         // JSON 请求（TTS）在这里就是 None：调用方按「读不出」兜底
-        assert_eq!(multipart_requested_model(Some("application/json"), b"{}"), None);
+        assert_eq!(
+            multipart_requested_model(Some("application/json"), b"{}"),
+            None
+        );
         assert_eq!(multipart_requested_model(None, &body), None);
     }
 

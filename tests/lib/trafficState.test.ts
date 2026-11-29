@@ -31,6 +31,28 @@ describe("traffic state", () => {
     expect(finished.needsSnapshot).toBe(false);
   });
 
+  it("marks only the next accepted sequence as eligible for a one-time finish animation", () => {
+    const state = snapshot(3, [attempt("one", "zcode", "0")]);
+    const finished: ActiveProxyAttemptEvent = {
+      epoch: "epoch-a", sequence: 4, action: "finished", attempt: attempt("one", "zcode", "0"),
+      charge: { amount_micros: 1500, currency: "usd" },
+    };
+    expect(applyTrafficEvent(state, finished).accepted).toBe(true);
+    expect(applyTrafficEvent(applyTrafficEvent(state, finished).state, finished).accepted).toBe(false);
+    expect(applyTrafficEvent(state, { ...finished, sequence: 6 }).accepted).toBe(false);
+  });
+
+  it("groups active upstream model labels per account and keeps unknown models explicit", () => {
+    const model = buildTrafficModel(catalog, [
+      { ...attempt("a", "zcode", "0"), upstream_model: "wire-model" },
+      { ...attempt("b", "workbuddy", "0"), upstream_model: "wire-model" },
+      { ...attempt("c", "workbuddy", "0"), upstream_model: "other-wire-model" },
+      { ...attempt("d", "workbuddy", "2"), upstream_model: null },
+    ]);
+    expect(model.accounts.find((row) => row.id === "0")?.active_models).toEqual([{ model: "wire-model", count: 2 }, { model: "other-wire-model", count: 1 }]);
+    expect(model.accounts.find((row) => row.id === "2")?.active_models).toEqual([{ model: null, count: 1 }]);
+  });
+
   it("requests a snapshot for dropped events or a changed runtime epoch", () => {
     const state = snapshot(3, []);
     const event: ActiveProxyAttemptEvent = { epoch: "epoch-a", sequence: 6, action: "started", attempt: attempt("x", "zcode", "0") };

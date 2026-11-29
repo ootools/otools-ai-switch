@@ -151,8 +151,13 @@ impl RouteProxyHttpsService {
 
     pub async fn start_proxy(state: &AppState) -> Result<RouteProxyStatus, AppError> {
         let transport = Self::transport(&state.paths).await?;
-        RouteProxyService::start_with_router(&state.route_proxy, state.pool.clone(), transport,
-            crate::web::router::build_ai_router(std::sync::Arc::new(state.clone()))).await?;
+        RouteProxyService::start_with_router(
+            &state.route_proxy,
+            state.pool.clone(),
+            transport,
+            crate::web::router::build_ai_router(std::sync::Arc::new(state.clone())),
+        )
+        .await?;
         RouteProxyService::set_route_access_enabled(&state.route_proxy, true).await;
 
         let route_proxy = RouteProxyService::status(&state.route_proxy).await;
@@ -187,7 +192,9 @@ impl RouteProxyHttpsService {
         Self::status(&state.paths, proxy.https_base_url).await
     }
 
-    async fn require_independent_listener(_state: &AppState) -> Result<(), AppError> { Ok(()) }
+    async fn require_independent_listener(_state: &AppState) -> Result<(), AppError> {
+        Ok(())
+    }
 
     pub async fn enable(state: &AppState) -> Result<RouteProxyHttpsOperationOutcome, AppError> {
         Self::enable_with_trust(state, &SystemRouteProxyHttpsTrustExecutor).await
@@ -211,7 +218,7 @@ impl RouteProxyHttpsService {
             &state.route_proxy,
             state.pool.clone(),
             Self::tls_transport(&material),
-                crate::web::router::build_ai_router(std::sync::Arc::new(state.clone())),
+            crate::web::router::build_ai_router(std::sync::Arc::new(state.clone())),
         )
         .await
         {
@@ -223,7 +230,7 @@ impl RouteProxyHttpsService {
                         &state.route_proxy,
                         state.pool.clone(),
                         RouteProxyTransport::HttpOnly,
-                crate::web::router::build_ai_router(std::sync::Arc::new(state.clone())),
+                        crate::web::router::build_ai_router(std::sync::Arc::new(state.clone())),
                     )
                     .await;
                 }
@@ -280,7 +287,7 @@ impl RouteProxyHttpsService {
             &state.route_proxy,
             state.pool.clone(),
             RouteProxyTransport::HttpOnly,
-                crate::web::router::build_ai_router(std::sync::Arc::new(state.clone())),
+            crate::web::router::build_ai_router(std::sync::Arc::new(state.clone())),
         )
         .await?;
         let https = Self::status_for_state(state).await?;
@@ -347,7 +354,7 @@ impl RouteProxyHttpsService {
                         &state.route_proxy,
                         state.pool.clone(),
                         Self::tls_transport(&material),
-                crate::web::router::build_ai_router(std::sync::Arc::new(state.clone())),
+                        crate::web::router::build_ai_router(std::sync::Arc::new(state.clone())),
                     )
                     .await;
                 }
@@ -423,7 +430,7 @@ impl RouteProxyHttpsService {
                         &state.route_proxy,
                         state.pool.clone(),
                         Self::tls_transport(&old_material),
-                crate::web::router::build_ai_router(std::sync::Arc::new(state.clone())),
+                        crate::web::router::build_ai_router(std::sync::Arc::new(state.clone())),
                     )
                     .await;
                 }
@@ -650,7 +657,7 @@ impl RouteProxyHttpsService {
                     &state.route_proxy,
                     state.pool.clone(),
                     Self::tls_transport(material),
-                crate::web::router::build_ai_router(std::sync::Arc::new(state.clone())),
+                    crate::web::router::build_ai_router(std::sync::Arc::new(state.clone())),
                 )
                 .await
                 {

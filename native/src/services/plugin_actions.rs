@@ -4,6 +4,16 @@ use crate::error::AppError;
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 pub static LIFECYCLE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+// Bounded lock striping serializes account-event composition, including duplicate
+// deliveries, so committed field ownership cannot split across two dispatches.
+fn composition_lock(account: &str) -> &'static tokio::sync::Mutex<()> {
+    use std::hash::{Hash, Hasher};
+    static LOCKS: std::sync::OnceLock<Vec<tokio::sync::Mutex<()>>> = std::sync::OnceLock::new();
+    let locks = LOCKS.get_or_init(|| (0..64).map(|_| tokio::sync::Mutex::new(())).collect());
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    account.hash(&mut hash);
+    &locks[(hash.finish() as usize) % locks.len()]
+}
 fn db(e: sqlx::Error) -> AppError {
     AppError::Database {
         code: "plugin.action.database",
@@ -84,6 +94,14 @@ pub async fn execute(
     }
     let inserted=sqlx::query("INSERT OR IGNORE INTO plugin_effect_receipts(account_id,plugin_id,event_id,created_at) VALUES(?,?,?,?)").bind(account).bind(plugin).bind(event_id).bind(chrono::Utc::now().to_rfc3339()).execute(&mut *tx).await.map_err(db)?.rows_affected();
     if inserted == 0 {
+        crate::services::plugin_host::trace(
+            plugin,
+            hook,
+            "duplicate",
+            "该事件的动作已提交，跳过重复写入",
+            &[],
+            None,
+        );
         return Ok(false);
     }
     let mut changed = false;
@@ -112,7 +130,17 @@ pub async fn execute(
     // Bounded per-account receipts; request events only need recent duplicate suppression.
     sqlx::query("DELETE FROM plugin_effect_receipts WHERE account_id=? AND rowid NOT IN (SELECT rowid FROM plugin_effect_receipts WHERE account_id=? ORDER BY rowid DESC LIMIT 4096)").bind(account).bind(account).execute(&mut *tx).await.map_err(db)?;
     tx.commit().await.map_err(db)?;
-    crate::services::plugin_host::log(plugin, "info", &format!("Committed actions for {event_id}"));
+    crate::services::plugin_host::trace(
+        plugin,
+        hook,
+        "committed",
+        "动作事务已提交（账号暂停/撤销保护可能跳过状态更新）",
+        &actions
+            .iter()
+            .filter_map(|a| a["type"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>(),
+        None,
+    );
     Ok(changed)
 }
 pub async fn dispatch_account_event(
@@ -123,9 +151,15 @@ pub async fn dispatch_account_event(
     hook: &str,
     event: &Value,
 ) -> Result<bool, AppError> {
+    let _composition = composition_lock(account).lock().await;
     let pipeline = crate::models::pipeline::resolve_pipeline(config_json);
     let mut changed = false;
+    let mut account_owners = std::collections::HashMap::<String, (String, Value)>::new();
+    let mut seen = std::collections::HashSet::new();
     for p in crate::services::plugin_host::enabled(&pipeline) {
+        if !seen.insert(p.id.clone()) {
+            continue;
+        }
         let Some(binding) = crate::services::plugin_middleware::loaded(&p.id) else {
             continue;
         };
@@ -151,7 +185,43 @@ pub async fn dispatch_account_event(
         }
         let result = execute(pool, account, &p.id, event_id, hook, &outcome.actions).await;
         match result {
-            Ok(value) => changed |= value,
+            Ok(value) => {
+                if value {
+                    for action in &outcome.actions {
+                        let fields: Vec<(&str, Value)> = match action["type"].as_str() {
+                            Some("account.update") => ["status", "cooldown_seconds"]
+                                .into_iter()
+                                .filter_map(|key| {
+                                    action
+                                        .get(key)
+                                        .filter(|v| !v.is_null())
+                                        .map(|v| (key, v.clone()))
+                                })
+                                .collect(),
+                            Some("account.success") => {
+                                vec![("status", json!("ok")), ("cooldown_seconds", Value::Null)]
+                            }
+                            _ => Vec::new(),
+                        };
+                        for (field, value) in fields {
+                            if let Some((previous, old)) = account_owners.get(field) {
+                                if old != &value {
+                                    crate::services::plugin_host::trace(
+                                        &p.id,
+                                        hook,
+                                        "overrode",
+                                        &format!("后序账号动作覆盖 {previous} 的字段 {field}"),
+                                        &[action["type"].as_str().unwrap_or("").into()],
+                                        None,
+                                    );
+                                }
+                            }
+                            account_owners.insert(field.into(), (p.id.clone(), value));
+                        }
+                    }
+                }
+                changed |= value;
+            }
             Err(error) => crate::services::plugin_host::log(&p.id, "error", &error.to_string()),
         }
     }

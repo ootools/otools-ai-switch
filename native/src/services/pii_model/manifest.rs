@@ -9,7 +9,8 @@
 pub const HF_REV: &str = "7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4";
 pub const HF_BASE: &str = "https://huggingface.co/QuantumNous/astrlink-guard/resolve";
 pub const ORT_VERSION: &str = "1.22.0";
-pub const ORT_RELEASE_BASE: &str = "https://github.com/microsoft/onnxruntime/releases/download/v1.22.0";
+pub const ORT_RELEASE_BASE: &str =
+    "https://github.com/microsoft/onnxruntime/releases/download/v1.22.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Artifact {
@@ -139,10 +140,7 @@ mod tests {
     fn official_and_mirror_urls_are_distinct_and_stable() {
         let model = &MODEL_FILES[0];
         let official = resolve_url(model, None);
-        assert_eq!(
-            official,
-            format!("{HF_BASE}/{HF_REV}/int8/model_int8.onnx")
-        );
+        assert_eq!(official, format!("{HF_BASE}/{HF_REV}/int8/model_int8.onnx"));
         assert_eq!(
             resolve_url(model, Some("https://mirror.example/ort/")),
             "https://mirror.example/ort/int8/model_int8.onnx"

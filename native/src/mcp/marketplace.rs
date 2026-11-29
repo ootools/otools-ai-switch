@@ -26,7 +26,6 @@ const SMITHERY: &str = "smithery";
 const OFFICIAL_SERVERS_URL: &str = "https://registry.modelcontextprotocol.io/v0.1/servers";
 const SMITHERY_SERVERS_URL: &str = "https://api.smithery.ai/servers";
 
-
 fn invalid(message: impl Into<String>) -> AppError {
     AppError::Validation {
         code: "mcp.marketplace_invalid",
@@ -63,18 +62,45 @@ async fn plugin_proxy_is_used_for_marketplace_http() {
     settings.proxy_enabled = true;
     settings.proxy_url = Some(format!("http://{}", listener.local_addr().unwrap()));
     crate::services::proxy_service::apply(&settings);
-    let server = tokio::spawn(async move { let (mut socket,_) = listener.accept().await.unwrap(); let mut buf=[0;2048]; let n=socket.read(&mut buf).await.unwrap(); let request=String::from_utf8_lossy(&buf[..n]).to_string(); socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await.unwrap(); request });
-    let response = tokio::time::timeout(Duration::from_secs(3),client().unwrap().get("http://unresolvable.invalid/marketplace").send()).await;
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = [0; 2048];
+        let n = socket.read(&mut buf).await.unwrap();
+        let request = String::from_utf8_lossy(&buf[..n]).to_string();
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+        request
+    });
+    let response = tokio::time::timeout(
+        Duration::from_secs(3),
+        client()
+            .unwrap()
+            .get("http://unresolvable.invalid/marketplace")
+            .send(),
+    )
+    .await;
     crate::services::proxy_service::clear_proxy_env();
-    let response = response.expect("request timeout").expect("request via configured proxy");
-    assert_eq!(response.text().await.unwrap(),"ok");
-    assert!(server.await.unwrap().contains("http://unresolvable.invalid/marketplace"));
+    let response = response
+        .expect("request timeout")
+        .expect("request via configured proxy");
+    assert_eq!(response.text().await.unwrap(), "ok");
+    assert!(server
+        .await
+        .unwrap()
+        .contains("http://unresolvable.invalid/marketplace"));
 }
 
 fn client() -> Result<Client, AppError> {
     crate::services::http_client::build_outbound_http_client_with_timeouts(
-        crate::services::http_client::OutboundTimeouts { total: Some(Duration::from_secs(25)), connect: Some(Duration::from_secs(8)), read: None }
-    ).map_err(network)
+        crate::services::http_client::OutboundTimeouts {
+            total: Some(Duration::from_secs(25)),
+            connect: Some(Duration::from_secs(8)),
+            read: None,
+        },
+    )
+    .map_err(network)
 }
 
 async fn send(request: reqwest::RequestBuilder, context: &str) -> Result<Response, AppError> {

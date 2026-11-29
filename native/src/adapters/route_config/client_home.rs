@@ -55,11 +55,7 @@ fn profile_home() -> Option<PathBuf> {
 /// The homedir ponyfill's result for a caller already known to be resolving
 /// the real profile dir: `HOME` wins only when it is set, non-empty, and
 /// spelling something other than the profile dir.
-fn ponyfill_base(
-    env_home: Option<&OsStr>,
-    profile: Option<&Path>,
-    home: &Path,
-) -> PathBuf {
+fn ponyfill_base(env_home: Option<&OsStr>, profile: Option<&Path>, home: &Path) -> PathBuf {
     let Some(profile) = profile else {
         return home.to_path_buf();
     };
@@ -84,7 +80,11 @@ fn ponyfill_base(
 /// Base dir a WorkBuddy-family client (desktop app or bundled CLI) resolves
 /// for `home`, through the homedir ponyfill.
 pub(crate) fn ponyfill_base_for(home: &Path) -> PathBuf {
-    ponyfill_base(std::env::var_os("HOME").as_deref(), profile_home().as_deref(), home)
+    ponyfill_base(
+        std::env::var_os("HOME").as_deref(),
+        profile_home().as_deref(),
+        home,
+    )
 }
 
 /// ZCode's own chain: `ZCODE_DATA_BASE_DIR` → homedir ponyfill (`HOME` first,
@@ -142,9 +142,17 @@ mod tests {
     #[test]
     fn fixture_homes_pass_through_untouched() {
         let fixture = Path::new("/nonexistent-adapter-fixture-home");
-        assert_eq!(ponyfill_base(None, Some(Path::new(PROFILE)), fixture), fixture);
         assert_eq!(
-            zcode_base(None, Some(OsStr::new(SPB)), Some(Path::new(PROFILE)), fixture),
+            ponyfill_base(None, Some(Path::new(PROFILE)), fixture),
+            fixture
+        );
+        assert_eq!(
+            zcode_base(
+                None,
+                Some(OsStr::new(SPB)),
+                Some(Path::new(PROFILE)),
+                fixture
+            ),
             fixture
         );
     }
@@ -208,9 +216,6 @@ mod tests {
     fn a_missing_profile_dir_leaves_the_caller_home_in_charge() {
         let home = Path::new("/only/home");
         assert_eq!(ponyfill_base(Some(OsStr::new(SPB)), None, home), home);
-        assert_eq!(
-            zcode_base(Some(OsStr::new(SPB)), None, None, home),
-            home
-        );
+        assert_eq!(zcode_base(Some(OsStr::new(SPB)), None, None, home), home);
     }
 }

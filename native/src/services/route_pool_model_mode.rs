@@ -335,14 +335,23 @@ mod tests {
     /// catalog id so the existing account split still applies.
     #[test]
     fn the_vendor_tag_is_peeled_and_nothing_else_is() {
-        assert_eq!(strip_vendor_model_tag("AISwitch:gpt-5.6-sol"), Some("gpt-5.6-sol"));
+        assert_eq!(
+            strip_vendor_model_tag("AISwitch:gpt-5.6-sol"),
+            Some("gpt-5.6-sol")
+        );
         assert_eq!(
             strip_vendor_model_tag("AISwitch:Grox/gpt-5.6-sol"),
             Some("Grox/gpt-5.6-sol")
         );
         // Case-insensitive, like every other prefix comparison here.
-        assert_eq!(strip_vendor_model_tag("aiswitch:gpt-5.6-sol"), Some("gpt-5.6-sol"));
-        assert_eq!(strip_vendor_model_tag(" AISwitch : gpt-5.6-sol "), Some("gpt-5.6-sol"));
+        assert_eq!(
+            strip_vendor_model_tag("aiswitch:gpt-5.6-sol"),
+            Some("gpt-5.6-sol")
+        );
+        assert_eq!(
+            strip_vendor_model_tag(" AISwitch : gpt-5.6-sol "),
+            Some("gpt-5.6-sol")
+        );
 
         // A colon that is part of a relay's own model name is not our tag.
         assert_eq!(strip_vendor_model_tag("glm-5.3:cloud"), None);

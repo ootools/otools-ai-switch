@@ -249,9 +249,9 @@ impl PiiModelManager {
             .ok()
             .and_then(|guard| guard.clone())
             .ok_or_else(|| "模型管理器未初始化".to_string())?;
-        if !manifest::ort_asset().is_some_and(|asset| {
-            paths.onnxruntime_dir.join(asset.name).is_file()
-        }) {
+        if !manifest::ort_asset()
+            .is_some_and(|asset| paths.onnxruntime_dir.join(asset.name).is_file())
+        {
             return Err("ONNX Runtime 未下载".to_string());
         }
         let installed = self.installed(&paths);
@@ -416,19 +416,26 @@ impl PiiModelManager {
                 .lock()
                 .map(|guard| guard.elapsed())
                 .unwrap_or_default();
-            if idle >= IDLE_AFTER && self.loaded.lock().map(|guard| guard.is_some()).unwrap_or(false) {
+            if idle >= IDLE_AFTER
+                && self
+                    .loaded
+                    .lock()
+                    .map(|guard| guard.is_some())
+                    .unwrap_or(false)
+            {
                 self.shutdown();
             }
         }
     }
 
     pub fn warm(&self) -> Result<PiiModelStatusView, AppError> {
-        self.ensure_ready().map_err(|message| AppError::Validation {
-            code: "validation.pii_model_unavailable",
-            message,
-            details: None,
-            recoverable: true,
-        })?;
+        self.ensure_ready()
+            .map_err(|message| AppError::Validation {
+                code: "validation.pii_model_unavailable",
+                message,
+                details: None,
+                recoverable: true,
+            })?;
         Ok(self.status())
     }
 }
@@ -449,6 +456,9 @@ mod tests {
     fn disabled_manager_does_not_load_anything() {
         let manager = PiiModelManager::default();
         assert!(!manager.enabled());
-        assert!(manager.detect("张三住在北京市朝阳区").expect("disabled").is_empty());
+        assert!(manager
+            .detect("张三住在北京市朝阳区")
+            .expect("disabled")
+            .is_empty());
     }
 }

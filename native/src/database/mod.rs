@@ -2,8 +2,7 @@ use crate::error::AppError;
 use chrono::Utc;
 use sha2::{Digest, Sha384};
 use sqlx::sqlite::{
-    SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions,
-    SqliteSynchronous,
+    SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
 };
 use sqlx::{Connection, SqlitePool};
 use std::collections::HashMap;
@@ -289,7 +288,10 @@ async fn salvage_database(source: &Path, staged: &Path) -> Result<SalvageReport,
     );
     if let Err(err) = sqlx::query(&attach).execute(&mut conn).await {
         let _ = conn.close().await;
-        return Err(salvage_error("attach the corrupt database for reading", err));
+        return Err(salvage_error(
+            "attach the corrupt database for reading",
+            err,
+        ));
     }
 
     let outcome = async {
@@ -315,11 +317,10 @@ async fn salvage_database(source: &Path, staged: &Path) -> Result<SalvageReport,
         // Preserve the migration ledger so run_migrations is a no-op on the
         // salvage (or applies only genuinely pending migrations). A missing
         // ledger is non-fatal: the migrations use CREATE TABLE IF NOT EXISTS.
-        let _: Result<_, sqlx::Error> = sqlx::query(
-            "INSERT INTO main._sqlx_migrations SELECT * FROM src._sqlx_migrations",
-        )
-        .execute(&mut conn)
-        .await;
+        let _: Result<_, sqlx::Error> =
+            sqlx::query("INSERT INTO main._sqlx_migrations SELECT * FROM src._sqlx_migrations")
+                .execute(&mut conn)
+                .await;
 
         // Copy rows table by table. A page-level read failure on one table must
         // not abort the rest — the accounts live in earlier tables and are what
@@ -1383,7 +1384,10 @@ mod recovery_tests {
         let report = super::salvage_database(&source, &staged)
             .await
             .expect("salvage");
-        assert!(report.created > 0, "should recreate schema objects: {report:?}");
+        assert!(
+            report.created > 0,
+            "should recreate schema objects: {report:?}"
+        );
         assert!(report.copied > 0, "should copy tables: {report:?}");
 
         let salvaged = super::create_pool(&staged).await.expect("open staged");

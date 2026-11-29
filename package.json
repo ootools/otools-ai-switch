@@ -1,6 +1,6 @@
 {
   "name": "otools-ai-switch",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.33.2",
@@ -15,7 +15,8 @@
     "test:package": "node --test scripts/package.test.mjs",
     "test:autostart": "python -I scripts/test_autostart.py",
     "test:nano-banana": "python -I scripts/test_nano_banana.py",
-    "verify": "node scripts/verify-plugin.mjs"
+    "verify": "node scripts/verify-plugin.mjs",
+    "test:middleware-docs": "node --test scripts/middleware-docs.test.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.51.1",
@@ -44,4 +45,3 @@
     "vitest": "^2.0.5"
   }
 }
-

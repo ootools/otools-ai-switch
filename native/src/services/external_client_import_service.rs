@@ -24,9 +24,7 @@ use crate::models::external_client_import::{
     EXTERNAL_CLIENT_MAGPIE,
 };
 use crate::models::platform::{PlatformId, PlatformOperation};
-use crate::services::cc_switch_import_service::{
-    self as cc_switch, ExtractedApiCredential,
-};
+use crate::services::cc_switch_import_service::{self as cc_switch, ExtractedApiCredential};
 use crate::services::codex_plus_import_service as codex_plus;
 use crate::services::cpa_import_service::ParsedOfficialCredential;
 // Reuse the deep-link masker rather than growing a second one: the preview must
@@ -207,12 +205,15 @@ pub async fn import_external_client_accounts(
     // The preview supplies IDs only. Load the current bindings under the same
     // write transaction to keep concurrent imports from creating duplicates.
     let (entries, _) = resolve_entries(client, input.source_path.as_deref()).await?;
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(|error| AppError::Database {
-        code: "database.external_client_import_tx",
-        message: "Could not start the external account import".to_string(),
-        details: Some(error.to_string()),
-        recoverable: true,
-    })?;
+    let mut tx = pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(|error| AppError::Database {
+            code: "database.external_client_import_tx",
+            message: "Could not start the external account import".to_string(),
+            details: Some(error.to_string()),
+            recoverable: true,
+        })?;
     let existing = existing_matches(&mut *tx, client).await?;
     let mut outcome = ExternalClientImportOutcome::default();
     let mut matched = HashSet::new();
@@ -222,13 +223,24 @@ pub async fn import_external_client_accounts(
         }
         let (vendor, kind, display_name, email, payload) = match &entry.body {
             PreparedBody::Api(api) if platform_in_scope(platform, api.platform) => (
-                api.platform.as_str(), "api", api.display_name.as_str(), None, build_payload(api),
+                api.platform.as_str(),
+                "api",
+                api.display_name.as_str(),
+                None,
+                build_payload(api),
             ),
             PreparedBody::Official(credential)
-                if PlatformId::parse(&credential.platform).is_ok_and(|vendor| platform_in_scope(platform, vendor)) => (
-                    credential.platform.as_str(), "official", credential.display_name.as_str(),
-                    credential.email.as_deref(), official_payload(credential),
-                ),
+                if PlatformId::parse(&credential.platform)
+                    .is_ok_and(|vendor| platform_in_scope(platform, vendor)) =>
+            {
+                (
+                    credential.platform.as_str(),
+                    "official",
+                    credential.display_name.as_str(),
+                    credential.email.as_deref(),
+                    official_payload(credential),
+                )
+            }
             _ => {
                 outcome.failed += 1;
                 continue;
@@ -237,19 +249,38 @@ pub async fn import_external_client_accounts(
         match overwrite_target(existing.get(&entry.source_id), kind) {
             Ok(Some(existing)) => {
                 RouteCredentialRepository::overwrite_from_external_source(
-                    &mut tx, &existing.id, display_name, &payload.secret_payload_json,
-                    &payload.config_json, &payload.preview_json,
+                    &mut tx,
+                    &existing.id,
+                    display_name,
+                    &payload.secret_payload_json,
+                    &payload.config_json,
+                    &payload.preview_json,
                     (kind == "official").then_some((vendor, email)),
-                ).await?;
+                )
+                .await?;
                 outcome.overwritten += 1;
-                outcome.imported.push(RouteCredentialRepository::get_tx(&mut tx, &existing.id).await?);
+                outcome
+                    .imported
+                    .push(RouteCredentialRepository::get_tx(&mut tx, &existing.id).await?);
             }
             Ok(None) => {
                 let created = RouteCredentialRepository::create_tx_with_external_source(
-                    &mut tx, vendor, kind, display_name, email.map(str::to_owned), "ok", None,
-                    &payload.secret_payload_json, &payload.config_json, &payload.preview_json,
-                    Some(ExternalSourceRef { client, source_id: &entry.source_id }),
-                ).await?;
+                    &mut tx,
+                    vendor,
+                    kind,
+                    display_name,
+                    email.map(str::to_owned),
+                    "ok",
+                    None,
+                    &payload.secret_payload_json,
+                    &payload.config_json,
+                    &payload.preview_json,
+                    Some(ExternalSourceRef {
+                        client,
+                        source_id: &entry.source_id,
+                    }),
+                )
+                .await?;
                 outcome.created += 1;
                 outcome.created_ids.push(created.id.clone());
                 outcome.imported.push(created);
@@ -335,7 +366,11 @@ fn sanitize_external_url(input: &str) -> Option<String> {
     }
     // Preserve the spelling of ordinary URLs (e.g. a bare hostname without a
     // trailing slash) after validation. Only rewrite when there's data to hide.
-    if url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none() {
+    if url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+    {
         return Some(input.to_string());
     }
     url.set_password(None).ok()?;
@@ -407,8 +442,7 @@ fn classify(
                     label: credential.platform.clone(),
                 };
             }
-            let matched = match overwrite_target(existing.get(&entry.source_id), "official")
-            {
+            let matched = match overwrite_target(existing.get(&entry.source_id), "official") {
                 Ok(matched) => matched,
                 Err(conflict) => {
                     return Classification::Item(ExternalClientAccountPreviewItem {
@@ -519,16 +553,14 @@ fn official_payload(credential: &ParsedOfficialCredential) -> CredentialPayload 
 /// fallback (some access-only imports carry only that), else nothing.
 fn official_masked_token(credential: &ParsedOfficialCredential) -> Option<String> {
     let secret: Value = serde_json::from_str(&credential.secret_payload_json).ok()?;
-    ["access_token", "id_token"]
-        .iter()
-        .find_map(|key| {
-            secret
-                .get(*key)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(mask_api_key)
-        })
+    ["access_token", "id_token"].iter().find_map(|key| {
+        secret
+            .get(*key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(mask_api_key)
+    })
 }
 
 /// Builds the same three JSON blobs `RouteCredentialService::create_api` writes.
@@ -1069,22 +1101,51 @@ mod tests {
         let pool = create_memory_pool().await.unwrap();
         run_migrations(&pool).await.unwrap();
         let url = "https://fixture-user:fixture-password@relay.example/v1?api_key=fixture-query-secret#fixture-fragment";
-        tokio::fs::write(dir.path().join("providers.json"), json!({"providers": [{
-            "id": "relay", "name": "Relay", "key": "sk-fixture-key", "responses": url,
-        }]}).to_string()).await.unwrap();
+        tokio::fs::write(
+            dir.path().join("providers.json"),
+            json!({"providers": [{
+                "id": "relay", "name": "Relay", "key": "sk-fixture-key", "responses": url,
+            }]})
+            .to_string(),
+        )
+        .await
+        .unwrap();
         let path = Some(dir.path().display().to_string());
-        let preview = preview_external_client_import(&pool, PreviewExternalClientImportInput {
-            client: EXTERNAL_CLIENT_MAGPIE.into(), platform: "codex".into(), source_path: path.clone(),
-        }).await.unwrap();
-        assert_eq!(preview.items[0].base_url.as_deref(), Some("https://relay.example/v1"));
+        let preview = preview_external_client_import(
+            &pool,
+            PreviewExternalClientImportInput {
+                client: EXTERNAL_CLIENT_MAGPIE.into(),
+                platform: "codex".into(),
+                source_path: path.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            preview.items[0].base_url.as_deref(),
+            Some("https://relay.example/v1")
+        );
         let serialized = serde_json::to_string(&preview).unwrap();
-        for secret in ["fixture-user", "fixture-password", "fixture-query-secret", "fixture-fragment", "sk-fixture-key"] {
+        for secret in [
+            "fixture-user",
+            "fixture-password",
+            "fixture-query-secret",
+            "fixture-fragment",
+            "sk-fixture-key",
+        ] {
             assert!(!serialized.contains(secret));
         }
-        let result = import_external_client_accounts(&pool, ImportExternalClientAccountsInput {
-            client: EXTERNAL_CLIENT_MAGPIE.into(), platform: "codex".into(), source_path: path,
-            source_ids: vec!["provider:relay:responses".into()],
-        }).await.unwrap();
+        let result = import_external_client_accounts(
+            &pool,
+            ImportExternalClientAccountsInput {
+                client: EXTERNAL_CLIENT_MAGPIE.into(),
+                platform: "codex".into(),
+                source_path: path,
+                source_ids: vec!["provider:relay:responses".into()],
+            },
+        )
+        .await
+        .unwrap();
         let config: Value = serde_json::from_str(&result.imported[0].config_json).unwrap();
         assert_eq!(config["base_url"], url);
     }
@@ -1097,7 +1158,6 @@ mod tests {
     }
 
     // ---- codex-plus / magpie：official 条目与真计数（Task 6）----
-
 
     async fn write_codex_plus_official_fixture(dir: &Path, display: &str) {
         let content = json!({
@@ -1169,7 +1229,10 @@ mod tests {
         assert_eq!(item.disposition, "create");
         assert_eq!(item.interface_format, None);
         assert_eq!(item.base_url, None);
-        assert!(item.api_key_masked.as_deref().is_some_and(|m| m.contains("***")));
+        assert!(item
+            .api_key_masked
+            .as_deref()
+            .is_some_and(|m| m.contains("***")));
         // 预览是展示载荷：快照明文不出现在序列化结果里。
         let serialized = serde_json::to_string(&preview).expect("serialize preview");
         let fixture: Value = serde_json::from_str(&codex_plus::test_support::valid_auth()).unwrap();
@@ -1217,7 +1280,6 @@ mod tests {
         assert_eq!(claude_preview.items[0].display_name, "claude@example.com");
         assert_eq!(claude_preview.counts.other_platform, 1);
         assert_eq!(claude_preview.counts.other_platform_counts["codex"], 1);
-
     }
 
     #[tokio::test]
@@ -1247,8 +1309,14 @@ mod tests {
         .expect("unified-pool preview");
         assert_eq!(preview.counts.other_platform, 0);
         assert_eq!(preview.items.len(), 2);
-        assert!(preview.items.iter().any(|item| item.source_id == "login:cl1"));
-        assert!(preview.items.iter().any(|item| item.source_id == "login:cx1"));
+        assert!(preview
+            .items
+            .iter()
+            .any(|item| item.source_id == "login:cl1"));
+        assert!(preview
+            .items
+            .iter()
+            .any(|item| item.source_id == "login:cx1"));
 
         let result = import_external_client_accounts(
             &pool,
@@ -1265,7 +1333,10 @@ mod tests {
         assert_eq!(result.imported[0].platform, "codex");
         assert_eq!(result.imported[0].kind, "official");
         assert_eq!(result.imported[0].provider, "claude");
-        assert_eq!(result.imported[0].email.as_deref(), Some("claude@example.com"));
+        assert_eq!(
+            result.imported[0].email.as_deref(),
+            Some("claude@example.com")
+        );
     }
 
     #[tokio::test]
@@ -1305,23 +1376,25 @@ mod tests {
 
         let pool = create_memory_pool().await.expect("pool");
         run_migrations(&pool).await.expect("migrations");
-        let import = |dir_display: String, ids: Vec<String>| {
-            async {
-                import_external_client_accounts(
-                    &pool,
-                    ImportExternalClientAccountsInput {
-                        client: EXTERNAL_CLIENT_CODEX_PLUS.to_string(),
-                        platform: "codex".to_string(),
-                        source_path: Some(dir_display),
-                        source_ids: ids,
-                    },
-                )
-                .await
-                .expect("import")
-            }
+        let import = |dir_display: String, ids: Vec<String>| async {
+            import_external_client_accounts(
+                &pool,
+                ImportExternalClientAccountsInput {
+                    client: EXTERNAL_CLIENT_CODEX_PLUS.to_string(),
+                    platform: "codex".to_string(),
+                    source_path: Some(dir_display),
+                    source_ids: ids,
+                },
+            )
+            .await
+            .expect("import")
         };
 
-        let first = import(dir.path().display().to_string(), vec!["relay:of1:official".to_string()]).await;
+        let first = import(
+            dir.path().display().to_string(),
+            vec!["relay:of1:official".to_string()],
+        )
+        .await;
         assert_eq!(first.created, 1);
         let credential_id = first.imported[0].id.clone();
 
@@ -1329,7 +1402,11 @@ mod tests {
             .await
             .expect("replace fixture");
         write_codex_plus_official_fixture(dir.path(), "改名之后").await;
-        let second = import(dir.path().display().to_string(), vec!["relay:of1:official".to_string()]).await;
+        let second = import(
+            dir.path().display().to_string(),
+            vec!["relay:of1:official".to_string()],
+        )
+        .await;
         assert_eq!(second.created, 0);
         assert_eq!(second.overwritten, 1);
         assert_eq!(second.imported[0].id, credential_id);
@@ -1350,14 +1427,20 @@ mod tests {
         run_migrations(&pool).await.unwrap();
         let auth: Value = serde_json::from_str(&codex_plus::test_support::valid_auth()).unwrap();
         let input = || ImportExternalClientAccountsInput {
-            client: EXTERNAL_CLIENT_MAGPIE.into(), platform: "codex".into(),
-            source_path: Some(dir.path().display().to_string()), source_ids: vec!["login:one".into()],
+            client: EXTERNAL_CLIENT_MAGPIE.into(),
+            platform: "codex".into(),
+            source_path: Some(dir.path().display().to_string()),
+            source_ids: vec!["login:one".into()],
         };
         let mut ids = Vec::new();
         for user in ["alice@example.test", "bob@example.test"] {
             let content = json!([{"id":"one", "agent":"codex", "user":user, "auth":auth}]);
-            tokio::fs::write(dir.path().join("logins.json"), content.to_string()).await.unwrap();
-            let result = import_external_client_accounts(&pool, input()).await.unwrap();
+            tokio::fs::write(dir.path().join("logins.json"), content.to_string())
+                .await
+                .unwrap();
+            let result = import_external_client_accounts(&pool, input())
+                .await
+                .unwrap();
             assert_eq!(result.imported.len(), 1);
             assert_eq!(result.imported[0].email.as_deref(), Some(user));
             ids.push(result.imported[0].id.clone());
@@ -1390,12 +1473,9 @@ mod tests {
         };
 
         // 先导 official 行，再让它拥有 :api 的绑定 → api 导入被拒。
-        let official = import_external_client_accounts(
-            &pool,
-            input(vec!["relay:mix1:official"]),
-        )
-        .await
-        .expect("official import");
+        let official = import_external_client_accounts(&pool, input(vec!["relay:mix1:official"]))
+            .await
+            .expect("official import");
         assert_eq!(official.created, 1);
 
         // 手工把该 official 行的绑定改成 :api（模拟同 id 先后为两种 kind）。
@@ -1532,7 +1612,6 @@ mod tests {
         assert_eq!(outcome.created, 1);
     }
 
-
     #[test]
     fn build_payload_merges_custom_headers_with_the_user_agent() {
         let extracted = ExtractedApiCredential {
@@ -1551,8 +1630,7 @@ mod tests {
         };
 
         let payload = build_payload(&extracted);
-        let config: Value =
-            serde_json::from_str(&payload.config_json).expect("config json");
+        let config: Value = serde_json::from_str(&payload.config_json).expect("config json");
         let headers = config["headers"].as_object().expect("headers object");
         assert_eq!(headers.get("User-Agent"), Some(&json!("ua/1")));
         assert_eq!(headers.get("X-Debug"), Some(&json!("1")));
@@ -1561,8 +1639,7 @@ mod tests {
         let mut without_agent = extracted.clone();
         without_agent.user_agent = None;
         let payload = build_payload(&without_agent);
-        let config: Value =
-            serde_json::from_str(&payload.config_json).expect("config json");
+        let config: Value = serde_json::from_str(&payload.config_json).expect("config json");
         let headers = config["headers"].as_object().expect("headers object");
         assert_eq!(headers.get("X-Debug"), Some(&json!("1")));
         assert!(headers.get("User-Agent").is_none());

@@ -119,21 +119,11 @@ fn apply_managed_config(
         .map(str::trim)
         .filter(|model| !model.is_empty())
         .filter(|model| input.client_models.iter().any(|item| item.id == *model))
-        .or_else(|| {
-            input
-                .client_models
-                .first()
-                .map(|item| item.id.as_str())
-        })
+        .or_else(|| input.client_models.first().map(|item| item.id.as_str()))
         .map(str::to_string);
     let selected_levels = selected_model
         .as_deref()
-        .and_then(|model| {
-            input
-                .client_models
-                .iter()
-                .find(|item| item.id == model)
-        })
+        .and_then(|model| input.client_models.iter().find(|item| item.id == model))
         .map(|item| item.reasoning_levels.clone());
     if let Some(model) = selected_model {
         // The root-level effort is what the client starts on. Writing a fixed
@@ -383,7 +373,10 @@ mod tests {
     #[test]
     fn preserved_chatgpt_login_still_authenticates_with_a_local_key() {
         let document = render(None, true);
-        assert_eq!(document["model_providers"]["ai-switch"]["http_headers"]["x-api-key"].as_str(),Some(input(true).route_proxy_key.as_str()));
+        assert_eq!(
+            document["model_providers"]["ai-switch"]["http_headers"]["x-api-key"].as_str(),
+            Some(input(true).route_proxy_key.as_str())
+        );
     }
 
     fn input(keep_login_state: bool) -> RouteConfigInput {

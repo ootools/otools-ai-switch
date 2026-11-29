@@ -206,8 +206,9 @@ pub(crate) async fn openai_video_content(task: &VideoTask) -> Result<(String, Bo
             "The video is not ready: no output URL has been recorded for this task yet",
         ));
     };
-    let client = crate::services::http_client::build_outbound_http_client(Some(CONTENT_FETCH_TIMEOUT))
-        .map_err(|error| validation("videogen.poll_failed", &error))?;
+    let client =
+        crate::services::http_client::build_outbound_http_client(Some(CONTENT_FETCH_TIMEOUT))
+            .map_err(|error| validation("videogen.poll_failed", &error))?;
     let response = client.get(url).send().await.map_err(|error| {
         validation(
             "videogen.poll_failed",
@@ -888,9 +889,17 @@ mod tests {
             Some("codex")
         );
 
-        for (suffixed, accepted) in [(format!("{key}.zcode"), true), (format!("{key}.not_a_client"), false)] {
+        for (suffixed, accepted) in [
+            (format!("{key}.zcode"), true),
+            (format!("{key}.not_a_client"), false),
+        ] {
             headers.insert(AUTHORIZATION, format!("Bearer {suffixed}").parse().unwrap());
-            assert_eq!(resolve_video_platform(&pool, &headers, None, b"{}").await.is_ok(), accepted);
+            assert_eq!(
+                resolve_video_platform(&pool, &headers, None, b"{}")
+                    .await
+                    .is_ok(),
+                accepted
+            );
         }
 
         // 无效 key 且没有头/体字段 → 拒绝

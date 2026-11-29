@@ -17,7 +17,9 @@
 //!   extraction handles them unchanged.
 
 use crate::error::AppError;
-use crate::models::external_client_import::{EXTERNAL_CLIENT_MAX_ITEMS, EXTERNAL_CLIENT_MAX_SOURCE_BYTES};
+use crate::models::external_client_import::{
+    EXTERNAL_CLIENT_MAX_ITEMS, EXTERNAL_CLIENT_MAX_SOURCE_BYTES,
+};
 use crate::models::platform::{ApiDialect, PlatformId};
 use crate::models::route_credential::{ModelMapping, ANTHROPIC_AUTH_TOKEN_FIELD};
 use crate::services::cc_switch_import_service::{self as cc_switch};
@@ -138,20 +140,25 @@ fn read_error(path: &Path, error: std::io::Error) -> AppError {
     }
 }
 
-pub(super) async fn read_entries(source_path: Option<&str>) -> Result<(Vec<PreparedExternalEntry>, String), AppError> {
+pub(super) async fn read_entries(
+    source_path: Option<&str>,
+) -> Result<(Vec<PreparedExternalEntry>, String), AppError> {
     let source_path = source_path.map(str::trim).filter(|path| !path.is_empty());
     let dir = resolve_source_dir(source_path)?;
     let pointer_allowed = source_path.is_none()
-        && std::env::var("CODEX_PLUS_STATE_DIR").ok().is_none_or(|value| value.trim().is_empty());
+        && std::env::var("CODEX_PLUS_STATE_DIR")
+            .ok()
+            .is_none_or(|value| value.trim().is_empty());
     let entries = prepare_entries(&dir, pointer_allowed).await?;
     Ok((entries, dir.display().to_string()))
 }
 
-async fn prepare_entries(dir: &Path, pointer_allowed: bool) -> Result<Vec<PreparedExternalEntry>, AppError> {
+async fn prepare_entries(
+    dir: &Path,
+    pointer_allowed: bool,
+) -> Result<Vec<PreparedExternalEntry>, AppError> {
     let sources = resolve_sources(dir, pointer_allowed);
-    if sources.settings.is_none()
-        && sources.gateway.is_none()
-        && sources.claude_providers.is_none()
+    if sources.settings.is_none() && sources.gateway.is_none() && sources.claude_providers.is_none()
     {
         return Err(AppError::Validation {
             code: "external_import.source_not_found",
@@ -173,7 +180,11 @@ async fn prepare_entries(dir: &Path, pointer_allowed: bool) -> Result<Vec<Prepar
         None => None,
     };
 
-    prepare_values(settings.as_ref(), gateway.as_ref(), claude_providers.as_ref())
+    prepare_values(
+        settings.as_ref(),
+        gateway.as_ref(),
+        claude_providers.as_ref(),
+    )
 }
 
 pub(crate) fn prepare_values(
@@ -181,17 +192,28 @@ pub(crate) fn prepare_values(
     gateway: Option<&Value>,
     claude_providers: Option<&Value>,
 ) -> Result<Vec<PreparedExternalEntry>, AppError> {
-    let settings_relays = settings.and_then(|value| value.get("relayProfiles"))
-        .and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    let gateway_relays: Vec<_> = gateway.as_ref().and_then(|value| value.get("providers"))
-        .and_then(Value::as_array).into_iter().flatten()
-        .filter_map(|provider| provider.get("relay")).collect();
+    let settings_relays = settings
+        .and_then(|value| value.get("relayProfiles"))
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let gateway_relays: Vec<_> = gateway
+        .as_ref()
+        .and_then(|value| value.get("providers"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|provider| provider.get("relay"))
+        .collect();
 
     // Resolve credentials before deduplicating the visible provider rows: a
     // settings relay can explicitly reference its gateway counterpart.
     let mut gateway_auth = HashMap::new();
     for relay in &gateway_relays {
-        if let (Some(id), Some(auth)) = (value_string_field(relay, "id"), value_string_field(relay, "authContents")) {
+        if let (Some(id), Some(auth)) = (
+            value_string_field(relay, "id"),
+            value_string_field(relay, "authContents"),
+        ) {
             gateway_auth.entry(id).or_insert(auth);
         }
     }
@@ -259,7 +281,8 @@ fn prepare_relay(
         return;
     }
 
-    let config = string_field(object, "configContents").and_then(|text| text.parse::<toml::Value>().ok());
+    let config =
+        string_field(object, "configContents").and_then(|text| text.parse::<toml::Value>().ok());
     let provider = config.as_ref().and_then(active_provider);
     let api_key = extract_api_key(object, provider);
     let official_mode = relay_mode.eq_ignore_ascii_case("official");
@@ -270,10 +293,23 @@ fn prepare_relay(
     };
     let has_key = api_key.is_some();
     if !official_mode || official_mix {
-        push_api(format!("relay:{id}:api"), &display_name, object, config.as_ref(), provider, api_key, entries);
+        push_api(
+            format!("relay:{id}:api"),
+            &display_name,
+            object,
+            config.as_ref(),
+            provider,
+            api_key,
+            entries,
+        );
     }
     if (official_mode || official_mix) && (auth_snapshot.is_some() || !official_mix || !has_key) {
-        push_official(format!("relay:{id}:official"), &display_name, auth_snapshot.as_deref(), entries);
+        push_official(
+            format!("relay:{id}:official"),
+            &display_name,
+            auth_snapshot.as_deref(),
+            entries,
+        );
     }
 }
 
@@ -282,11 +318,17 @@ fn active_provider(config: &toml::Value) -> Option<&toml::Value> {
     if let Some(selected) = toml_text(config, "model_provider") {
         return providers.get(selected);
     }
-    (providers.len() == 1).then(|| providers.values().next()).flatten()
+    (providers.len() == 1)
+        .then(|| providers.values().next())
+        .flatten()
 }
 
 fn toml_text<'a>(value: &'a toml::Value, key: &str) -> Option<&'a str> {
-    value.get(key)?.as_str().map(str::trim).filter(|text| !text.is_empty())
+    value
+        .get(key)?
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
 }
 
 fn extract_api_key(relay: &Map<String, Value>, provider: Option<&toml::Value>) -> Option<String> {
@@ -296,15 +338,24 @@ fn extract_api_key(relay: &Map<String, Value>, provider: Option<&toml::Value>) -
     let active_id = string_field(relay, "activeApiKeyId");
     let saved = relay.get("apiKeys").and_then(Value::as_array);
     let selected = saved.and_then(|keys| {
-        active_id.as_ref().and_then(|id| keys.iter().find(|key| {
-            value_string_field(key, "id").as_ref() == Some(id)
-        })).and_then(|key| value_string_field(key, "apiKey"))
-            .or_else(|| keys.iter().find_map(|key| value_string_field(key, "apiKey")))
+        active_id
+            .as_ref()
+            .and_then(|id| {
+                keys.iter()
+                    .find(|key| value_string_field(key, "id").as_ref() == Some(id))
+            })
+            .and_then(|key| value_string_field(key, "apiKey"))
+            .or_else(|| {
+                keys.iter()
+                    .find_map(|key| value_string_field(key, "apiKey"))
+            })
     });
-    selected.or_else(|| {
-        let auth: Value = serde_json::from_str(&string_field(relay, "authContents")?).ok()?;
-        value_string_field(&auth, "OPENAI_API_KEY")
-    }).or_else(|| toml_text(provider?, "experimental_bearer_token").map(str::to_owned))
+    selected
+        .or_else(|| {
+            let auth: Value = serde_json::from_str(&string_field(relay, "authContents")?).ok()?;
+            value_string_field(&auth, "OPENAI_API_KEY")
+        })
+        .or_else(|| toml_text(provider?, "experimental_bearer_token").map(str::to_owned))
         .or_else(|| string_field(relay, "apiKey"))
         .filter(|key| !matches!(key.as_str(), "codex-plus-no-auth" | "codex-plus-aggregate"))
 }
@@ -338,7 +389,9 @@ fn push_api(
     // so a loopback found there is not a real upstream and imports as broken.
     // `upstreamBaseUrl` and the TOML provider are deliberate user choices; even
     // a loopback there is a real local server and imports as-is.
-    let provider_base = provider.and_then(|provider| toml_text(provider, "base_url")).map(str::to_owned);
+    let provider_base = provider
+        .and_then(|provider| toml_text(provider, "base_url"))
+        .map(str::to_owned);
     let provider_dialect = provider
         .and_then(|provider| toml_text(provider, "wire_api"))
         .and_then(|wire| match wire {
@@ -395,7 +448,11 @@ fn push_api(
             toml_text(provider?, "model")
                 .or_else(|| toml_text(config?, "model"))
                 .map(|model| {
-                    vec![ModelMapping { from: model.to_string(), to: model.to_string(), ..Default::default() }]
+                    vec![ModelMapping {
+                        from: model.to_string(),
+                        to: model.to_string(),
+                        ..Default::default()
+                    }]
                 })
         })
         .unwrap_or_default();
@@ -405,7 +462,10 @@ fn push_api(
     let api_key_field = (dialect == ApiDialect::Anthropic
         && matches!(
             string_field(relay, "anthropicAuthHeader").as_deref(),
-            Some("authorization") | Some("bearer") | Some("auth_token") | Some("anthropic_auth_token")
+            Some("authorization")
+                | Some("bearer")
+                | Some("auth_token")
+                | Some("anthropic_auth_token")
         ))
     .then_some(ANTHROPIC_AUTH_TOKEN_FIELD);
 
@@ -574,8 +634,6 @@ fn value_string_field(value: &Value, key: &str) -> Option<String> {
     value.as_object().and_then(|map| string_field(map, key))
 }
 
-
-
 #[cfg(test)]
 pub(crate) mod test_support {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -583,7 +641,10 @@ pub(crate) mod test_support {
 
     pub(crate) fn valid_auth() -> String {
         fn jwt(payload: Value) -> String {
-            format!("e30.{}.fixture", URL_SAFE_NO_PAD.encode(payload.to_string()))
+            format!(
+                "e30.{}.fixture",
+                URL_SAFE_NO_PAD.encode(payload.to_string())
+            )
         }
 
         json!({
@@ -601,7 +662,8 @@ pub(crate) mod test_support {
                 "refresh_token": "codex-refresh-token",
                 "account_id": "codex-account"
             }
-        }).to_string()
+        })
+        .to_string()
     }
 }
 
@@ -620,16 +682,17 @@ mod tests {
 
     async fn write_file(dir: &Path, name: &str, content: &str) -> PathBuf {
         let path = dir.join(name);
-        tokio::fs::write(&path, content).await.expect("write fixture");
+        tokio::fs::write(&path, content)
+            .await
+            .expect("write fixture");
         path
     }
 
     async fn prepare_with(dir: &Path) -> Vec<PreparedExternalEntry> {
-        prepare_entries(dir, pointer_allowed_for(dir)).await.expect("prepare entries")
+        prepare_entries(dir, pointer_allowed_for(dir))
+            .await
+            .expect("prepare entries")
     }
-
-
-
 
     #[tokio::test]
     async fn extracts_relay_chain_url_headers_and_model_list() {
@@ -718,8 +781,10 @@ mod tests {
             &json!({"relayProfiles":[{
                 "id":"official-chatgpt", "name":"Codex official relay",
                 "relayMode":"official", "authContents":auth
-            }]}).to_string(),
-        ).await;
+            }]})
+            .to_string(),
+        )
+        .await;
 
         let entries = prepare_with(dir.path()).await;
         let PreparedBody::Official(credential) = &entries[0].body else {
@@ -728,7 +793,10 @@ mod tests {
         let config: Value = serde_json::from_str(&credential.config_json).expect("config");
         assert_eq!(credential.email.as_deref(), Some("codex@example.com"));
         assert_eq!(config["client_id"], "codex-cli-client");
-        assert_eq!(config["token_endpoint"], "https://auth.openai.com/oauth/token");
+        assert_eq!(
+            config["token_endpoint"],
+            "https://auth.openai.com/oauth/token"
+        );
         assert_eq!(config["account_id"], "codex-account");
         assert_eq!(config["subscription_type"], "plus");
         assert_eq!(config["expired"], 2_000_000_000i64);
@@ -745,7 +813,8 @@ mod tests {
                 "name":"ChatGPT 订阅",
                 "relayMode":"official",
                 "authContents": test_support::valid_auth()
-            }]}).to_string(),
+            }]})
+            .to_string(),
         )
         .await;
 
@@ -763,7 +832,6 @@ mod tests {
         assert_eq!(secret["refresh_token"], "codex-refresh-token");
         assert_eq!(secret["account_id"], "codex-account");
         assert_eq!(secret["client_id"], "codex-cli-client");
-
     }
 
     #[tokio::test]
@@ -776,8 +844,10 @@ mod tests {
                 "id":"mix1", "name":"混合订阅", "relayMode":"mixedApi",
                 "officialMixApiKey":true, "upstreamBaseUrl":"https://relay.example/v1",
                 "apiKey":"sk-mix", "authContents":test_support::valid_auth()
-            }]}).to_string(),
-        ).await;
+            }]})
+            .to_string(),
+        )
+        .await;
 
         let entries = prepare_with(dir.path()).await;
         assert_eq!(entries.len(), 2);
@@ -811,7 +881,9 @@ experimental_bearer_token = "toml-key"
         ]}).to_string()).await;
         let entries = prepare_with(dir.path()).await;
         for (entry, key) in entries.iter().zip(["auth-key", "active-key", "toml-key"]) {
-            let PreparedBody::Api(api) = &entry.body else { panic!("expected API entry") };
+            let PreparedBody::Api(api) = &entry.body else {
+                panic!("expected API entry")
+            };
             assert_eq!(api.base_url, "https://current.example/v1");
             assert_eq!(api.interface_format, ApiDialect::OpenAi);
             assert_eq!(api.api_key, key);
@@ -829,14 +901,27 @@ experimental_bearer_token = "toml-key"
             {"id":"api-only", "relayMode":"official", "officialMixApiKey":true,
              "apiKey":"mixed-key", "baseUrl":"https://relay.example/v1"}
         ]}).to_string()).await;
-        write_file(dir.path(), "gateway.json", &json!({"providers":[{"relay":{
-            "id":"mirror", "relayMode":"official", "authContents":test_support::valid_auth()
-        }}]}).to_string()).await;
+        write_file(
+            dir.path(),
+            "gateway.json",
+            &json!({"providers":[{"relay":{
+                "id":"mirror", "relayMode":"official", "authContents":test_support::valid_auth()
+            }}]})
+            .to_string(),
+        )
+        .await;
         let entries = prepare_with(dir.path()).await;
         assert_eq!(entries.len(), 3);
-        for (id, kind) in [("relay:mirror:api", "api"), ("relay:mirror:official", "official"), ("relay:api-only:api", "api")] {
+        for (id, kind) in [
+            ("relay:mirror:api", "api"),
+            ("relay:mirror:official", "official"),
+            ("relay:api-only:api", "api"),
+        ] {
             let entry = entries.iter().find(|entry| entry.source_id == id).unwrap();
-            assert!(matches!((&entry.body, kind), (PreparedBody::Api(_), "api") | (PreparedBody::Official(_), "official")));
+            assert!(matches!(
+                (&entry.body, kind),
+                (PreparedBody::Api(_), "api") | (PreparedBody::Official(_), "official")
+            ));
         }
     }
 
@@ -850,8 +935,16 @@ experimental_bearer_token = "toml-key"
              "upstreamBaseUrl":"http://127.0.0.1:1234/v1", "apiKey":"local-key", "anthropicAuthHeader":"authorization"}
         ]}).to_string()).await;
         let entries = prepare_with(dir.path()).await;
-        assert!(matches!(entries[0].body, PreparedBody::Broken { issue_code: "external_import.official_snapshot_invalid", .. }));
-        let PreparedBody::Api(api) = &entries[1].body else { panic!("real local upstream must import") };
+        assert!(matches!(
+            entries[0].body,
+            PreparedBody::Broken {
+                issue_code: "external_import.official_snapshot_invalid",
+                ..
+            }
+        ));
+        let PreparedBody::Api(api) = &entries[1].body else {
+            panic!("real local upstream must import")
+        };
         assert_eq!(api.base_url, "http://127.0.0.1:1234/v1");
         assert_eq!(api.api_key_field, Some("ANTHROPIC_AUTH_TOKEN"));
     }
@@ -1013,7 +1106,9 @@ experimental_bearer_token = "toml-key"
         std::env::set_var("CODEX_PLUS_STATE_DIR", &state);
         let resolved = resolve_source_dir(None).expect("default dir");
         assert_eq!(resolved, state);
-        let entries = prepare_entries(&resolved, pointer_allowed_for(&resolved)).await.expect("default dir");
+        let entries = prepare_entries(&resolved, pointer_allowed_for(&resolved))
+            .await
+            .expect("default dir");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].source_id, "relay:p1:api");
         std::env::remove_var("CODEX_PLUS_STATE_DIR");
@@ -1040,13 +1135,18 @@ experimental_bearer_token = "toml-key"
         let stale_settings = state.join("settings.json");
         std::fs::write(&stale_settings, "{}").unwrap();
         assert_eq!(resolve_sources(&state, true).settings, Some(real_settings));
-        assert_eq!(resolve_sources(&state, false).settings, Some(stale_settings));
+        assert_eq!(
+            resolve_sources(&state, false).settings,
+            Some(stale_settings)
+        );
     }
 
     #[tokio::test]
     async fn missing_files_report_not_found_and_invalid_json_is_named() {
         let empty = tempfile::tempdir().expect("temp dir");
-        let error = prepare_entries(empty.path(), false).await.expect_err("no files");
+        let error = prepare_entries(empty.path(), false)
+            .await
+            .expect_err("no files");
         assert!(matches!(
             error,
             AppError::Validation {
@@ -1057,7 +1157,9 @@ experimental_bearer_token = "toml-key"
 
         let dir = tempfile::tempdir().expect("temp dir");
         write_file(dir.path(), "settings.json", "{ not json").await;
-        let error = prepare_entries(dir.path(), false).await.expect_err("invalid json");
+        let error = prepare_entries(dir.path(), false)
+            .await
+            .expect_err("invalid json");
         assert!(matches!(
             error,
             AppError::Validation {
@@ -1091,7 +1193,9 @@ experimental_bearer_token = "toml-key"
         )
         .await;
 
-        let error = prepare_entries(dir.path(), false).await.expect_err("too many");
+        let error = prepare_entries(dir.path(), false)
+            .await
+            .expect_err("too many");
         assert!(matches!(
             error,
             AppError::Validation {
@@ -1111,7 +1215,9 @@ experimental_bearer_token = "toml-key"
         );
         write_file(dir.path(), "settings.json", &oversized).await;
 
-        let error = prepare_entries(dir.path(), false).await.expect_err("too large");
+        let error = prepare_entries(dir.path(), false)
+            .await
+            .expect_err("too large");
         assert!(matches!(
             error,
             AppError::Validation {

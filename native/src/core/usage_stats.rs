@@ -171,11 +171,9 @@ mod tests {
 
     #[test]
     fn bounded_window_sets_an_exclusive_end() {
-        let window = parse_window_bounded(
-            Some("2026-08-19T00:00:00Z"),
-            Some("2026-08-20T00:00:00Z"),
-        )
-        .expect("window");
+        let window =
+            parse_window_bounded(Some("2026-08-19T00:00:00Z"), Some("2026-08-20T00:00:00Z"))
+                .expect("window");
         assert!(window.start_ms.is_some());
         assert_eq!(
             window.end_ms,
@@ -189,11 +187,9 @@ mod tests {
 
     #[test]
     fn an_end_before_the_start_is_rejected() {
-        let error = parse_window_bounded(
-            Some("2026-08-20T00:00:00Z"),
-            Some("2026-08-19T00:00:00Z"),
-        )
-        .expect_err("must reject");
+        let error =
+            parse_window_bounded(Some("2026-08-20T00:00:00Z"), Some("2026-08-19T00:00:00Z"))
+                .expect_err("must reject");
         assert!(matches!(
             error,
             AppError::Validation {
@@ -205,7 +201,6 @@ mod tests {
 
     #[test]
     fn invalid_since_is_rejected_rather_than_ignored() {
-
         // Silently treating a bad timestamp as "all time" would inflate the
         // numbers shown for a narrow period.
         let error = parse_window(Some("last tuesday")).expect_err("must reject");

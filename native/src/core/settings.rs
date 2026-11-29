@@ -44,11 +44,10 @@ pub async fn save_settings_core(
         settings.privacy_masking_enabled,
         settings.privacy_mask_rules_json.clone(),
     );
-    crate::services::pii_model::pii_model_runtime()
-        .set_enabled(
-            settings.pii_model_enabled,
-            settings.pii_model_threshold_percent,
-        );
+    crate::services::pii_model::pii_model_runtime().set_enabled(
+        settings.pii_model_enabled,
+        settings.pii_model_threshold_percent,
+    );
     // Same order rule: the env now matches what was actually persisted. An
     // explicit disable clears the vars; clients built afterwards pick it up.
     proxy_service::apply(&settings);

@@ -145,42 +145,96 @@ pub fn recover_request(
 }
 
 /// Descriptor-driven configuration validation, shared by shipped and external fields.
-pub fn validate_config(descriptor:&BuiltinPluginDescriptor,config:&Value)->Result<(),String>{
-    let config=merge_config(&descriptor.defaults,config);
+pub fn validate_config(descriptor: &BuiltinPluginDescriptor, config: &Value) -> Result<(), String> {
+    let config = merge_config(&descriptor.defaults, config);
     for field in &descriptor.config_fields {
-        let Some(value)=config.get(&field.key) else{continue};
-        match field.kind.as_str(){
-            "userAgent"=>{
-                let text=value.as_str().ok_or_else(||format!("{} 必须是文本",field.label))?;
-                if !text.is_empty(){axum::http::HeaderValue::from_str(text).map_err(|_|format!("{} 包含无效请求头字符",field.label))?;}
-            },
-            "headers"=>{
-                let rows=value.as_array().ok_or("请求头规则必须是数组")?;
-                if rows.len()>64{return Err("最多 64 条请求头规则".into());}
-                let mut names=std::collections::HashSet::new();
+        let Some(value) = config.get(&field.key) else {
+            continue;
+        };
+        match field.kind.as_str() {
+            "userAgent" => {
+                let text = value
+                    .as_str()
+                    .ok_or_else(|| format!("{} 必须是文本", field.label))?;
+                if !text.is_empty() {
+                    axum::http::HeaderValue::from_str(text)
+                        .map_err(|_| format!("{} 包含无效请求头字符", field.label))?;
+                }
+            }
+            "headers" => {
+                let rows = value.as_array().ok_or("请求头规则必须是数组")?;
+                if rows.len() > 64 {
+                    return Err("最多 64 条请求头规则".into());
+                }
+                let mut names = std::collections::HashSet::new();
                 for row in rows {
-                    let name=row["name"].as_str().unwrap_or("").trim();
-                    axum::http::HeaderName::from_bytes(name.as_bytes()).map_err(|_|format!("请求头名称无效：{name}"))?;
-                    if !names.insert(name.to_ascii_lowercase()){return Err(format!("请求头重复：{name}"));}
-                    let operation=row["operation"].as_str().unwrap_or("fill");
-                    if !["fill","set","remove"].contains(&operation){return Err("请求头操作无效".into());}
-                    if ["host","content-length","content-encoding","transfer-encoding","connection","accept-encoding"].contains(&name.to_ascii_lowercase().as_str()){return Err(format!("{name} 是连接或编码头，必须由宿主管理"));}
-                    if operation!="fill" && ["authorization","proxy-authorization","x-api-key","api-key","host","content-length","content-encoding","transfer-encoding","connection","accept-encoding"].contains(&name.to_ascii_lowercase().as_str()){return Err(format!("{name} 由宿主管理，不能覆盖或移除"));}
-                    if operation!="remove" {
-                        let text=row["value"].as_str().ok_or("请求头值必须是文本")?;
-                        if text.len()>8192{return Err("请求头值不能超过 8192 字节".into());}
-                        axum::http::HeaderValue::from_str(text).map_err(|_|format!("请求头 {name} 的值无效"))?;
+                    let name = row["name"].as_str().unwrap_or("").trim();
+                    axum::http::HeaderName::from_bytes(name.as_bytes())
+                        .map_err(|_| format!("请求头名称无效：{name}"))?;
+                    if !names.insert(name.to_ascii_lowercase()) {
+                        return Err(format!("请求头重复：{name}"));
+                    }
+                    let operation = row["operation"].as_str().unwrap_or("fill");
+                    if !["fill", "set", "remove"].contains(&operation) {
+                        return Err("请求头操作无效".into());
+                    }
+                    if [
+                        "host",
+                        "content-length",
+                        "content-encoding",
+                        "transfer-encoding",
+                        "connection",
+                        "accept-encoding",
+                    ]
+                    .contains(&name.to_ascii_lowercase().as_str())
+                    {
+                        return Err(format!("{name} 是连接或编码头，必须由宿主管理"));
+                    }
+                    if operation != "fill"
+                        && [
+                            "authorization",
+                            "proxy-authorization",
+                            "x-api-key",
+                            "api-key",
+                            "host",
+                            "content-length",
+                            "content-encoding",
+                            "transfer-encoding",
+                            "connection",
+                            "accept-encoding",
+                        ]
+                        .contains(&name.to_ascii_lowercase().as_str())
+                    {
+                        return Err(format!("{name} 由宿主管理，不能覆盖或移除"));
+                    }
+                    if operation != "remove" {
+                        let text = row["value"].as_str().ok_or("请求头值必须是文本")?;
+                        if text.len() > 8192 {
+                            return Err("请求头值不能超过 8192 字节".into());
+                        }
+                        axum::http::HeaderValue::from_str(text)
+                            .map_err(|_| format!("请求头 {name} 的值无效"))?;
                     }
                 }
-            },
-            "number"=>{
-                if field.min.is_some() || field.max.is_some(){
-                    let number=value.as_u64().ok_or_else(||format!("{} 必须是非负整数",field.label))?;
-                    if field.min.is_some_and(|min|number<u64::from(min))||field.max.is_some_and(|max|number>u64::from(max)){return Err(format!("{} 超出允许范围",field.label));}
+            }
+            "number" => {
+                if field.min.is_some() || field.max.is_some() {
+                    let number = value
+                        .as_u64()
+                        .ok_or_else(|| format!("{} 必须是非负整数", field.label))?;
+                    if field.min.is_some_and(|min| number < u64::from(min))
+                        || field.max.is_some_and(|max| number > u64::from(max))
+                    {
+                        return Err(format!("{} 超出允许范围", field.label));
+                    }
                 }
-            },
-            "bool"=>{if !value.is_boolean(){return Err(format!("{} 必须是开关值",field.label));}},
-            _=>{}
+            }
+            "bool" => {
+                if !value.is_boolean() {
+                    return Err(format!("{} 必须是开关值", field.label));
+                }
+            }
+            _ => {}
         }
     }
     Ok(())

@@ -222,10 +222,7 @@ impl CallbackTargetPolicy {
 ///
 /// **已知不覆盖**：DNS 重绑定（校验时解析到公网、请求时解析到内网）。
 /// 要彻底封住需要在连接建立后核对对端 IP，属于连接层改造，见计划文档遗留。
-pub fn validate_callback_url(
-    raw: &str,
-    policy: CallbackTargetPolicy,
-) -> Result<(), String> {
+pub fn validate_callback_url(raw: &str, policy: CallbackTargetPolicy) -> Result<(), String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("callback_url must not be empty".to_string());
@@ -284,8 +281,7 @@ pub fn validate_callback_url(
             let blocked = link_local
                 || mapped
                 || v6.is_unspecified()
-                || (policy == CallbackTargetPolicy::Server
-                    && (v6.is_loopback() || unique_local));
+                || (policy == CallbackTargetPolicy::Server && (v6.is_loopback() || unique_local));
             if blocked {
                 return Err(format!(
                     "callback_url host '{v6}' is not a permitted callback target"
@@ -750,7 +746,8 @@ pub fn upstream_body(
         }
     };
 
-    serde_json::to_vec(&body).map_err(|error| format!("Could not serialize upstream video body: {error}"))
+    serde_json::to_vec(&body)
+        .map_err(|error| format!("Could not serialize upstream video body: {error}"))
 }
 
 // ─────────────── 上游响应解析 ───────────────
@@ -789,13 +786,19 @@ pub fn parse_upstream_submit(dialect: VideoDialect, bytes: &[u8]) -> Result<Stri
         VideoDialect::Zhipu => "id",
         VideoDialect::Sora => "id",
     };
-    dig_str(&value, path)
-        .map(str::to_string)
-        .ok_or_else(|| format!("Upstream {} submit response is missing {path}", dialect.as_str()))
+    dig_str(&value, path).map(str::to_string).ok_or_else(|| {
+        format!(
+            "Upstream {} submit response is missing {path}",
+            dialect.as_str()
+        )
+    })
 }
 
 /// 把上游「状态」响应统一成 `UpstreamStatus`
-pub fn parse_upstream_status(dialect: VideoDialect, bytes: &[u8]) -> Result<UpstreamStatus, String> {
+pub fn parse_upstream_status(
+    dialect: VideoDialect,
+    bytes: &[u8],
+) -> Result<UpstreamStatus, String> {
     let value = parse_json(bytes, "upstream video status response")?;
 
     let (status_path, url_path, error_path) = match dialect {
@@ -810,8 +813,12 @@ pub fn parse_upstream_status(dialect: VideoDialect, bytes: &[u8]) -> Result<Upst
         VideoDialect::Sora => ("status", "output.0.url", "error.message"),
     };
 
-    let raw_status = dig_str(&value, status_path)
-        .ok_or_else(|| format!("Upstream {} status response is missing {status_path}", dialect.as_str()))?;
+    let raw_status = dig_str(&value, status_path).ok_or_else(|| {
+        format!(
+            "Upstream {} status response is missing {status_path}",
+            dialect.as_str()
+        )
+    })?;
     let status = VideoTaskStatus::parse(raw_status)
         .ok_or_else(|| format!("Unknown {} task status: {raw_status}", dialect.as_str()))?;
 
@@ -847,7 +854,10 @@ mod tests {
             VideoTaskStatus::parse("in_progress"),
             Some(VideoTaskStatus::Processing)
         );
-        assert_eq!(VideoTaskStatus::parse("Fail"), Some(VideoTaskStatus::Failed));
+        assert_eq!(
+            VideoTaskStatus::parse("Fail"),
+            Some(VideoTaskStatus::Failed)
+        );
         assert!(VideoTaskStatus::Succeeded.is_terminal());
         assert!(!VideoTaskStatus::Processing.is_terminal());
     }
@@ -867,7 +877,10 @@ mod tests {
         assert_eq!(kling["negative_prompt"], "blur");
         assert_eq!(kling["aspect_ratio"], "9:16");
         assert_eq!(kling["image"], "https://img/1.png");
-        assert_eq!(upstream_submit_path(VideoDialect::Kling, true), "/v1/videos/image2video");
+        assert_eq!(
+            upstream_submit_path(VideoDialect::Kling, true),
+            "/v1/videos/image2video"
+        );
 
         let ark = upstream_body(VideoDialect::Ark, "doubao-seedance", &request).expect("ark");
         let ark: Value = serde_json::from_slice(&ark).expect("json");
@@ -880,12 +893,21 @@ mod tests {
     /// （`reserve_video`）与上游体（`upstream_body`）都必须经由它。
     #[test]
     fn upstream_effective_duration_matches_what_each_dialect_will_run() {
-        assert_eq!(upstream_effective_duration(VideoDialect::Kling, 60), Some(60));
+        assert_eq!(
+            upstream_effective_duration(VideoDialect::Kling, 60),
+            Some(60)
+        );
         assert_eq!(upstream_effective_duration(VideoDialect::Ark, 60), Some(60));
-        assert_eq!(upstream_effective_duration(VideoDialect::MiniMax, 60), Some(60));
+        assert_eq!(
+            upstream_effective_duration(VideoDialect::MiniMax, 60),
+            Some(60)
+        );
         // Sora 上游只接受 1..20：请求 60 秒只给 20 秒，计费必须看到 clamp 后的值
         // （按 60 收只给 20 是多收钱）。
-        assert_eq!(upstream_effective_duration(VideoDialect::Sora, 60), Some(20));
+        assert_eq!(
+            upstream_effective_duration(VideoDialect::Sora, 60),
+            Some(20)
+        );
         assert_eq!(upstream_effective_duration(VideoDialect::Sora, 3), Some(3));
         assert_eq!(upstream_effective_duration(VideoDialect::Sora, 0), Some(1));
         // 智谱（CogVideoX）不收时长：按秒计价对它必须按 0 计。
@@ -895,10 +917,9 @@ mod tests {
     /// 复审 3a：Sora 的上游体 clamp 也走共享函数，与计费严格同源。
     #[test]
     fn sora_upstream_body_sends_the_clamped_seconds() {
-        let request = VideoGenerationRequest::parse(
-            br#"{"model":"m","prompt":"a fox","duration":60}"#,
-        )
-        .expect("request");
+        let request =
+            VideoGenerationRequest::parse(br#"{"model":"m","prompt":"a fox","duration":60}"#)
+                .expect("request");
         let body = upstream_body(VideoDialect::Sora, "sora-1", &request).expect("body");
         let body: Value = serde_json::from_slice(&body).expect("json");
         assert_eq!(body["seconds"], 20);
@@ -918,8 +939,8 @@ mod tests {
         )
         .expect("request");
 
-        let minimax = upstream_body(VideoDialect::MiniMax, "minimax-hailuo", &request)
-            .expect("minimax");
+        let minimax =
+            upstream_body(VideoDialect::MiniMax, "minimax-hailuo", &request).expect("minimax");
         let minimax: Value = serde_json::from_slice(&minimax).expect("json");
         assert_eq!(minimax["model"], "minimax-hailuo");
         assert_eq!(minimax["resolution"], "720P");
@@ -949,10 +970,8 @@ mod tests {
             (VideoDialect::Sora, r#"{"id":"s"}"#, "s"),
         ] {
             assert_eq!(
-                parse_upstream_submit(dialect, body.as_bytes()).unwrap_or_else(|error| panic!(
-                    "{} submit: {error}",
-                    dialect.as_str()
-                )),
+                parse_upstream_submit(dialect, body.as_bytes())
+                    .unwrap_or_else(|error| panic!("{} submit: {error}", dialect.as_str())),
                 expected,
                 "{dialect:?}"
             );
@@ -967,9 +986,18 @@ mod tests {
             upstream_submit_path(VideoDialect::Ark, false),
             "/api/v3/contents/generations/tasks"
         );
-        assert_eq!(upstream_submit_path(VideoDialect::MiniMax, false), "/v1/video_generation");
-        assert_eq!(upstream_submit_path(VideoDialect::Zhipu, false), "/v4/videos/generations");
-        assert_eq!(upstream_submit_path(VideoDialect::Sora, false), "/v1/videos");
+        assert_eq!(
+            upstream_submit_path(VideoDialect::MiniMax, false),
+            "/v1/video_generation"
+        );
+        assert_eq!(
+            upstream_submit_path(VideoDialect::Zhipu, false),
+            "/v4/videos/generations"
+        );
+        assert_eq!(
+            upstream_submit_path(VideoDialect::Sora, false),
+            "/v1/videos"
+        );
 
         // 状态路径：MiniMax 不带 task_id（它走 query string，由 `query_path` 拼）
         assert_eq!(
@@ -984,8 +1012,14 @@ mod tests {
             upstream_status_path(VideoDialect::MiniMax, "t"),
             "/v1/query/video_generation"
         );
-        assert_eq!(upstream_status_path(VideoDialect::Zhipu, "t"), "/v4/async-result/t");
-        assert_eq!(upstream_status_path(VideoDialect::Sora, "t"), "/v1/videos/t");
+        assert_eq!(
+            upstream_status_path(VideoDialect::Zhipu, "t"),
+            "/v4/async-result/t"
+        );
+        assert_eq!(
+            upstream_status_path(VideoDialect::Sora, "t"),
+            "/v1/videos/t"
+        );
     }
 
     #[test]
@@ -1063,7 +1097,8 @@ mod tests {
 
     #[test]
     fn emits_new_api_contract_responses() {
-        let submit: Value = serde_json::from_slice(&submit_response("kling-v2-6", "t-1")).expect("json");
+        let submit: Value =
+            serde_json::from_slice(&submit_response("kling-v2-6", "t-1")).expect("json");
         assert_eq!(submit["object"], "video");
         assert_eq!(submit["task_id"], "t-1");
         assert_eq!(submit["status"], "processing");
@@ -1153,7 +1188,10 @@ mod tests {
     /// 其中一个客户端 —— 客户端是按自己那套契约读的。
     #[test]
     fn openai_video_statuses_use_the_openai_vocabulary() {
-        assert_eq!(openai_video_status(VideoTaskStatus::Processing), "in_progress");
+        assert_eq!(
+            openai_video_status(VideoTaskStatus::Processing),
+            "in_progress"
+        );
         assert_eq!(openai_video_status(VideoTaskStatus::Succeeded), "completed");
         assert_eq!(openai_video_status(VideoTaskStatus::Failed), "failed");
         assert_ne!(
@@ -1200,7 +1238,9 @@ mod tests {
         assert_eq!(retrieve["size"], "1280x720");
         assert_eq!(retrieve["error"], Value::Null);
         // RFC3339 → Unix 秒
-        assert!(retrieve["created_at"].as_i64().is_some_and(|v| v > 1_700_000_000));
+        assert!(retrieve["created_at"]
+            .as_i64()
+            .is_some_and(|v| v > 1_700_000_000));
 
         // 失败：带 error 对象、进度归 0、拿不到的字段回 null 而不是编一个
         let failed: Value = serde_json::from_slice(&openai_video_retrieve_response(
@@ -1220,7 +1260,9 @@ mod tests {
         assert_eq!(failed["seconds"], Value::Null);
         assert_eq!(failed["error"]["message"], "upstream said no");
         // 脏 created_at 退回「现在」，仍然是个可用的整数
-        assert!(failed["created_at"].as_i64().is_some_and(|v| v > 1_700_000_000));
+        assert!(failed["created_at"]
+            .as_i64()
+            .is_some_and(|v| v > 1_700_000_000));
     }
 
     /// `effective_size` 的取值优先级：显式 `metadata.size` > width/height > 无。
@@ -1232,9 +1274,10 @@ mod tests {
         .unwrap();
         assert_eq!(effective_size(&explicit).as_deref(), Some("720x1280"));
 
-        let derived =
-            VideoGenerationRequest::parse(br#"{"model":"m","prompt":"p","width":1920,"height":1080}"#)
-                .unwrap();
+        let derived = VideoGenerationRequest::parse(
+            br#"{"model":"m","prompt":"p","width":1920,"height":1080}"#,
+        )
+        .unwrap();
         assert_eq!(effective_size(&derived).as_deref(), Some("1920x1080"));
 
         let neither = VideoGenerationRequest::parse(br#"{"model":"m","prompt":"p"}"#).unwrap();
@@ -1243,9 +1286,10 @@ mod tests {
 
     #[test]
     fn derives_aspect_ratio_from_dimensions() {
-        let request =
-            VideoGenerationRequest::parse(br#"{"model":"m","prompt":"p","width":1920,"height":1080}"#)
-                .expect("request");
+        let request = VideoGenerationRequest::parse(
+            br#"{"model":"m","prompt":"p","width":1920,"height":1080}"#,
+        )
+        .expect("request");
         assert_eq!(request.aspect_ratio(), "16:9");
         assert_eq!(request.callback_url(), None);
     }
@@ -1347,7 +1391,10 @@ mod tests {
             "http://localhost:9/hook",
             "http://[fd00::1]/hook",
         ] {
-            assert!(validate_callback_url(ok, Local).is_ok(), "{ok} must pass Local");
+            assert!(
+                validate_callback_url(ok, Local).is_ok(),
+                "{ok} must pass Local"
+            );
             assert!(
                 validate_callback_url(ok, Server).is_err(),
                 "{ok} must be rejected under Server"

@@ -97,9 +97,7 @@ fn typed_payload(vendor: SubscriptionVendor, text: &str) -> Result<String, AppEr
         recoverable: true,
     })?;
     if let Value::Object(object) = &mut value {
-        object
-            .entry("type")
-            .or_insert_with(|| json!(hint));
+        object.entry("type").or_insert_with(|| json!(hint));
     }
     serde_json::to_string(&value).map_err(|error| AppError::Validation {
         code: "validation.subscription_login_invalid",

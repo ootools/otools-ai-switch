@@ -64,7 +64,9 @@ fn remaining_is_unspent(row: &QuotaOverviewRow, remaining: i64) -> bool {
         return false;
     }
     match row.quota_limit {
-        Some(limit) if limit > 0 => remaining.saturating_mul(100) >= limit.saturating_mul(LOW_SPEND_PERCENT),
+        Some(limit) if limit > 0 => {
+            remaining.saturating_mul(100) >= limit.saturating_mul(LOW_SPEND_PERCENT)
+        }
         // Without a limit there is no basis for calling the remainder "a lot";
         // a positive balance is still worth showing as renewing.
         _ => true,
@@ -168,7 +170,11 @@ pub async fn get_quota_overview_core(pool: &SqlitePool) -> Result<QuotaOverview,
 mod tests {
     use super::*;
 
-    fn row(reset_primary: Option<&str>, remaining: Option<i64>, limit: Option<i64>) -> QuotaOverviewRow {
+    fn row(
+        reset_primary: Option<&str>,
+        remaining: Option<i64>,
+        limit: Option<i64>,
+    ) -> QuotaOverviewRow {
         QuotaOverviewRow {
             id: "cred-1".to_string(),
             display_name: "Team".to_string(),

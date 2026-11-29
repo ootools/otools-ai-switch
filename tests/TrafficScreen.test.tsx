@@ -3,11 +3,11 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../src/lib/i18n";
 import { TrafficScreen } from "../src/screens/TrafficScreen";
-import type { ActiveProxyAttempt, ActiveProxyAttemptEvent, ActiveProxyAttemptSnapshot, ConfigWriteClientStatus, PlatformCapability, RoutePoolState } from "../src/lib/api/types";
-import { getRouteProxyActiveAttempts, getRouteProxyPoolMemberIds, getRouteProxyStatus, listConfigWriteClients, listPlatformCapabilities, listRouteProxyAccountSummaries } from "../src/lib/api/client";
+import type { ActiveProxyAttempt, ActiveProxyAttemptEvent, ActiveProxyAttemptSnapshot, ConfigWriteClientStatus, PlatformCapability, RoutePoolState, TrafficReplayEvent } from "../src/lib/api/types";
+import { getRouteProxyActiveAttempts, getRouteProxyPoolMemberIds, getRouteProxyStatus, getTrafficReplayEvents, listConfigWriteClients, listPlatformCapabilities, listRouteProxyAccountSummaries } from "../src/lib/api/client";
 
 vi.mock("../src/lib/api/client", () => ({
-  getRouteProxyActiveAttempts: vi.fn(), getRouteProxyPoolMemberIds: vi.fn(), getRouteProxyStatus: vi.fn(),
+  getRouteProxyActiveAttempts: vi.fn(), getRouteProxyPoolMemberIds: vi.fn(), getRouteProxyStatus: vi.fn(), getTrafficReplayEvents: vi.fn(),
   listConfigWriteClients: vi.fn(), listPlatformCapabilities: vi.fn(), listRouteProxyAccountSummaries: vi.fn(),
 }));
 const { subscribe, unsubscribe } = vi.hoisted(() => ({ subscribe: vi.fn(), unsubscribe: vi.fn() }));
@@ -56,6 +56,7 @@ beforeEach(() => {
   vi.mocked(getRouteProxyPoolMemberIds).mockResolvedValue(Array.from({ length: 8 }, (_, i) => `account-${i}`));
   vi.mocked(getRouteProxyStatus).mockResolvedValue({ running: true, route_access_enabled: true, bind_host: "127.0.0.1", port: 29527, base_url: "http://127.0.0.1:29527" });
   vi.mocked(getRouteProxyActiveAttempts).mockResolvedValue(snap(0));
+  vi.mocked(getTrafficReplayEvents).mockResolvedValue({ events: [], next_cursor: null });
 });
 afterEach(() => vi.useRealTimers());
 
@@ -119,6 +120,148 @@ describe("TrafficScreen", () => {
     expect(screen.queryByText(/Rewrite a client's config once/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Routing help" }));
     expect(within(screen.getByRole("dialog", { name: "Routing help" })).getByText(/Rewrite a client's config once/)).toBeInTheDocument();
+  });
+
+  it("shows the final upstream model on live account activity", async () => {
+    const { container } = mount();
+    await screen.findByText("ZCode");
+    await waitFor(() => expect(onEvent).toBeDefined());
+    act(() => onEvent?.({
+      epoch: "test-runtime", sequence: 1, action: "started",
+      attempt: { ...attempt, upstream_model: "actual-wire-model", requested_model: "client-alias" },
+    }));
+    act(() => onEvent?.({
+      epoch: "test-runtime", sequence: 2, action: "started",
+      attempt: { ...attempt, request_id: "request-two", attempt_id: "attempt-two", upstream_model: "actual-wire-model" },
+    }));
+    act(() => onEvent?.({
+      epoch: "test-runtime", sequence: 3, action: "started",
+      attempt: { ...attempt, request_id: "request-three", attempt_id: "attempt-three", credential_id: "account-7", credential_name: "Account 7", upstream_model: null },
+    }));
+    await waitFor(() => expect(screen.getByText("actual-wire-model ×2")).toBeInTheDocument());
+    const accountSeven = screen.getAllByTestId("traffic-account").find((node) => node.getAttribute("aria-label") === "Account 7")!;
+    expect(within(accountSeven).getByText("Unknown model")).toBeInTheDocument();
+    expect(container.querySelectorAll("[data-testid='traffic-account-model']")).toHaveLength(2);
+    expect(screen.queryByText("client-alias")).not.toBeInTheDocument();
+  });
+
+  it("animates only a real positive live charge and creates a temporary node for a removed account", async () => {
+    vi.mocked(listRouteProxyAccountSummaries).mockResolvedValue([]);
+    vi.mocked(getRouteProxyPoolMemberIds).mockResolvedValue([]);
+    mount();
+    await screen.findByText("ZCode");
+    await waitFor(() => expect(onEvent).toBeDefined());
+    const finish: ActiveProxyAttemptEvent = {
+      epoch: "test-runtime", sequence: 1, action: "finished", attempt: { ...attempt, upstream_model: "wire-model" },
+      charge: { amount_micros: 24000, currency: "usd" },
+    };
+    act(() => onEvent?.(finish));
+    await waitFor(() => expect(screen.getByTestId("traffic-charge-animation")).toHaveTextContent("−US$0.024"));
+    const removedAccount = screen.getByTestId("traffic-account");
+    expect(removedAccount).toHaveAttribute("aria-label", "Account 6");
+    expect(removedAccount).toHaveTextContent("0");
+    act(() => onEvent?.(finish));
+    expect(screen.getAllByTestId("traffic-charge-animation")).toHaveLength(1);
+    act(() => onEvent?.({ ...finish, sequence: 2, charge: { amount_micros: 0, currency: "usd" } }));
+    expect(screen.getAllByTestId("traffic-charge-animation")).toHaveLength(1);
+  });
+
+  it("does not query an invalid interval and keeps a cancelled response out of the replay", async () => {
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    fireEvent.change(screen.getByLabelText("Start"), { target: { value: "2026-11-30T00:00" } });
+    expect(screen.getByRole("button", { name: "Load history" })).toBeDisabled();
+    expect(getTrafficReplayEvents).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Start"), { target: { value: "2026-11-29T00:00" } });
+    let resolvePage!: (value: { events: TrafficReplayEvent[]; next_cursor: { created_at: string; id: string } | null }) => void;
+    vi.mocked(getTrafficReplayEvents).mockImplementation(() => new Promise((resolve) => { resolvePage = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Load history" }));
+    await waitFor(() => expect(getTrafficReplayEvents).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel load" }));
+    await act(async () => {
+      resolvePage({ events: [{
+        id: "cancelled", created_at: "2026-11-29T01:00:00Z", platform: "codex", client_key: "zcode",
+        account_id: "account-1", account_name: "Cancelled account", success: 1, attempt: 1, duration_ms: null,
+        requested_model: null, upstream_model: "must-not-appear", price_usd_micros: null, price_cny_micros: null,
+        price_currency: null, price_source: null,
+      }], next_cursor: null });
+      await Promise.resolve();
+    });
+    expect(screen.queryByText("must-not-appear")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play" })).toBeDisabled();
+  });
+
+  it("supports positioning through replay events and changing playback speed", async () => {
+    const rows: TrafficReplayEvent[] = [
+      { id: "one", created_at: "2026-11-29T00:00:00Z", platform: "codex", client_key: "zcode", account_id: "a", account_name: "A", success: 1, attempt: 1, duration_ms: 10, requested_model: null, upstream_model: "first-model", price_usd_micros: null, price_cny_micros: null, price_currency: null, price_source: null },
+      { id: "two", created_at: "2026-11-29T00:00:01Z", platform: "codex", client_key: "workbuddy", account_id: "b", account_name: "B", success: 0, attempt: 2, duration_ms: 20, requested_model: null, upstream_model: "second-model", price_usd_micros: null, price_cny_micros: null, price_currency: null, price_source: null },
+    ];
+    vi.mocked(getTrafficReplayEvents).mockResolvedValue({ events: rows, next_cursor: null });
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load history" }));
+    await waitFor(() => expect(getTrafficReplayEvents).toHaveBeenCalled());
+    fireEvent.click(await screen.findByRole("button", { name: "Play" }));
+    await screen.findByText("first-model");
+    fireEvent.change(screen.getByLabelText("Replay position"), { target: { value: "1" } });
+    expect(await screen.findByText("second-model")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play" })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Playback speed"), { target: { value: "4" } });
+    expect(screen.getByLabelText("Playback speed")).toHaveValue("4");
+  });
+
+  it("loads and plays replay history without presenting current balances as historical", async () => {
+    vi.mocked(listRouteProxyAccountSummaries).mockResolvedValue([{
+      id: "account-6", platform: "codex", display_name: "Current account", kind: "api", status: "ok",
+      route_priority: 1, max_concurrency: 4, active_request_count: 0,
+      balance: { remaining: 77, unit: "USD", unlimited: false },
+    }]);
+    vi.mocked(getRouteProxyPoolMemberIds).mockResolvedValue(["account-6"]);
+    const replay: TrafficReplayEvent = {
+      id: "history-1", created_at: "2026-11-29T00:00:00Z", platform: "codex", client_key: "zcode",
+      account_id: "account-6", account_name: "Archived account", success: 1, attempt: 1, duration_ms: 100,
+      requested_model: "client-name", upstream_model: "historical-wire", price_usd_micros: 2500,
+      price_cny_micros: null, price_currency: "USD", price_source: "upstream",
+    };
+    vi.mocked(getTrafficReplayEvents).mockResolvedValue({ events: [replay], next_cursor: null });
+    mount();
+    await screen.findByText("Current account");
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load history" }));
+    await waitFor(() => expect(getTrafficReplayEvents).toHaveBeenCalled());
+    fireEvent.click(await screen.findByRole("button", { name: "Play" }));
+    await waitFor(() => expect(screen.getByText("historical-wire")).toBeInTheDocument());
+    expect(screen.getByText("Archived account")).toBeInTheDocument();
+    expect(screen.queryByText("Balance $77.00")).not.toBeInTheDocument();
+    expect(screen.getByTestId("traffic-charge-animation")).toHaveTextContent(/−.*0\.0025/);
+  });
+
+  it("shows saved balances on account nodes and in the full account list only when available", async () => {
+    vi.mocked(listRouteProxyAccountSummaries).mockResolvedValue(Array.from({ length: 14 }, (_, i) => ({
+      id: `account-${i}`, platform: "codex", display_name: `Account ${i}`, kind: "api", status: "ok",
+      route_priority: i, max_concurrency: 4, active_request_count: 0,
+      ...(i === 0 ? { balance: { remaining: 12.34, unit: "USD", unlimited: false } } : {}),
+      ...(i === 1 ? { balance: { remaining: null, unit: "USD", unlimited: true } } : {}),
+      ...(i === 2 ? { balance: { remaining: 0, unit: "USD", unlimited: false } } : {}),
+      ...(i === 3 ? { balance: { remaining: null, unit: "USD", unlimited: false } } : {}),
+    })));
+    vi.mocked(getRouteProxyPoolMemberIds).mockResolvedValue(Array.from({ length: 14 }, (_, i) => `account-${i}`));
+    mount();
+
+    await waitFor(() => expect(screen.getAllByTestId("traffic-account")).toHaveLength(12));
+    const accountNode = (name: string) => screen.getAllByTestId("traffic-account").find((node) => node.getAttribute("aria-label") === name)!;
+    expect(within(accountNode("Account 0")).getByTestId("traffic-account-balance")).toHaveTextContent("$12.34");
+    expect(within(accountNode("Account 1")).getByTestId("traffic-account-balance")).toHaveTextContent("Unlimited balance");
+    expect(within(accountNode("Account 2")).getByTestId("traffic-account-balance")).toHaveTextContent("$0.00");
+    expect(within(accountNode("Account 3")).queryByTestId("traffic-account-balance")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "View all 14 accounts" }));
+    const dialog = screen.getByRole("dialog", { name: "Account pool" });
+    expect(within(within(dialog).getByRole("button", { name: "Account 0" })).getByTestId("traffic-account-balance")).toHaveTextContent("$12.34");
+    expect(within(within(dialog).getByRole("button", { name: "Account 1" })).getByTestId("traffic-account-balance")).toHaveTextContent("Unlimited balance");
+    expect(within(within(dialog).getByRole("button", { name: "Account 2" })).getByTestId("traffic-account-balance")).toHaveTextContent("$0.00");
+    expect(within(within(dialog).getByRole("button", { name: "Account 3" })).queryByTestId("traffic-account-balance")).not.toBeInTheDocument();
   });
 
   it("shows twelve accounts when the pool has enough members", async () => {

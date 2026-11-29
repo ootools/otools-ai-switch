@@ -72,7 +72,9 @@ pub struct MigrationSummary {
 /// Returns a summary; a failure on one batch is logged and ends the run rather
 /// than propagating, since a partially migrated database is fully readable and
 /// the next startup picks up where this one stopped.
-pub async fn migrate_stored_response_bodies(pool: &SqlitePool) -> Result<MigrationSummary, sqlx::Error> {
+pub async fn migrate_stored_response_bodies(
+    pool: &SqlitePool,
+) -> Result<MigrationSummary, sqlx::Error> {
     let mut summary = MigrationSummary {
         migrated: 0,
         skipped: 0,
@@ -154,7 +156,12 @@ async fn next_batch(pool: &SqlitePool) -> Result<Vec<(String, String)>, sqlx::Er
 
     Ok(rows
         .into_iter()
-        .map(|row| (row.get::<String, _>("id"), row.get::<String, _>("metadata_json")))
+        .map(|row| {
+            (
+                row.get::<String, _>("id"),
+                row.get::<String, _>("metadata_json"),
+            )
+        })
         .collect())
 }
 
@@ -230,7 +237,9 @@ pub async fn compress_stored_previews_after_startup(pool: SqlitePool) {
 
 /// How much of the file is free pages that only `VACUUM` can return.
 pub async fn reclaimable_bytes(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
-    let page_size: i64 = sqlx::query_scalar("PRAGMA page_size").fetch_one(pool).await?;
+    let page_size: i64 = sqlx::query_scalar("PRAGMA page_size")
+        .fetch_one(pool)
+        .await?;
     let free_pages: i64 = sqlx::query_scalar("PRAGMA freelist_count")
         .fetch_one(pool)
         .await?;
@@ -300,7 +309,9 @@ mod tests {
         )
         .await;
 
-        let summary = migrate_stored_response_bodies(&pool).await.expect("migrate");
+        let summary = migrate_stored_response_bodies(&pool)
+            .await
+            .expect("migrate");
         assert_eq!(summary.migrated, 1);
         assert_eq!(summary.skipped, 0);
         assert!(summary.compressed_bytes < summary.original_bytes);
@@ -359,7 +370,9 @@ mod tests {
         let broken = "{\"response_body\": \"unterminated";
         let id = insert_row(&pool, broken).await;
 
-        let summary = migrate_stored_response_bodies(&pool).await.expect("migrate");
+        let summary = migrate_stored_response_bodies(&pool)
+            .await
+            .expect("migrate");
         assert_eq!(summary.migrated, 0);
         assert_eq!(summary.skipped, 1);
 
@@ -378,15 +391,25 @@ mod tests {
         let pool = create_memory_pool().await.expect("pool");
         run_migrations(&pool).await.expect("migrations");
 
-        insert_row(&pool, &serde_json::json!({ "response_body": "   " }).to_string()).await;
-        insert_row(&pool, &serde_json::json!({ "response_body": "" }).to_string()).await;
+        insert_row(
+            &pool,
+            &serde_json::json!({ "response_body": "   " }).to_string(),
+        )
+        .await;
+        insert_row(
+            &pool,
+            &serde_json::json!({ "response_body": "" }).to_string(),
+        )
+        .await;
         insert_row(
             &pool,
             &serde_json::json!({ "path": "/v1/messages", "status": 200 }).to_string(),
         )
         .await;
 
-        let summary = migrate_stored_response_bodies(&pool).await.expect("migrate");
+        let summary = migrate_stored_response_bodies(&pool)
+            .await
+            .expect("migrate");
         assert_eq!(summary.migrated, 0);
     }
 
@@ -410,7 +433,9 @@ mod tests {
             .await;
         }
 
-        let summary = migrate_stored_response_bodies(&pool).await.expect("migrate");
+        let summary = migrate_stored_response_bodies(&pool)
+            .await
+            .expect("migrate");
         assert_eq!(summary.migrated, total);
 
         let remaining: i64 = sqlx::query_scalar(
@@ -441,7 +466,9 @@ mod tests {
         )
         .await;
 
-        let summary = migrate_stored_response_bodies(&pool).await.expect("migrate");
+        let summary = migrate_stored_response_bodies(&pool)
+            .await
+            .expect("migrate");
         assert_eq!(summary.migrated, 1);
 
         let metadata = stored_metadata(&pool, &id).await;
@@ -451,10 +478,8 @@ mod tests {
             .expect("encoded key");
         let decoded = brotli_codec::decode_stored_text(encoded);
         assert!(
-            crate::services::upstream_response_id::extract_upstream_response_id(
-                decoded.as_bytes()
-            )
-            .is_some(),
+            crate::services::upstream_response_id::extract_upstream_response_id(decoded.as_bytes())
+                .is_some(),
             "压缩后仍然要能解析出上游响应 ID"
         );
     }
@@ -473,7 +498,9 @@ mod tests {
         )
         .await;
 
-        let summary = migrate_stored_response_bodies(&pool).await.expect("migrate");
+        let summary = migrate_stored_response_bodies(&pool)
+            .await
+            .expect("migrate");
         assert_eq!(summary.migrated, 0);
 
         let metadata = stored_metadata(&pool, &id).await;
@@ -484,6 +511,8 @@ mod tests {
             Some(body),
             "小到不值得压缩的预览必须留原文"
         );
-        assert!(metadata.get(ROUTE_PROXY_RESPONSE_BODY_ENCODED_KEY).is_none());
+        assert!(metadata
+            .get(ROUTE_PROXY_RESPONSE_BODY_ENCODED_KEY)
+            .is_none());
     }
 }

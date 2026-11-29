@@ -81,10 +81,9 @@ pub fn decode_stored_text(encoded: &str) -> String {
     if !looks_like_base64(encoded) {
         return encoded.to_string();
     }
-    let Ok(bytes) = base64::Engine::decode(
-        &base64::engine::general_purpose::STANDARD,
-        encoded.trim(),
-    ) else {
+    let Ok(bytes) =
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded.trim())
+    else {
         return encoded.to_string();
     };
     match decompress(&bytes) {

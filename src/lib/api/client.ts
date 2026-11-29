@@ -1,6 +1,8 @@
 import { getTransport } from "../transport";
 import type {
   ActiveProxyAttemptSnapshot,
+  TrafficReplayCursor,
+  TrafficReplayPage,
   RouteProxyAccountSummary,
   AccountStatus,
   AppSettings,
@@ -539,6 +541,15 @@ export function getRouteProxyPoolMemberIds(): Promise<string[]> {
 
 export function getRouteProxyActiveAttempts(): Promise<ActiveProxyAttemptSnapshot> {
   return invoke("get_route_proxy_active_attempts");
+}
+
+export function getTrafficReplayEvents(input: {
+  since: string;
+  until: string;
+  cursor: TrafficReplayCursor | null;
+  limit: number;
+}): Promise<TrafficReplayPage> {
+  return invoke("get_traffic_replay_events", input);
 }
 
 export function listRouteProxyAccountSummaries(platform: string): Promise<RouteProxyAccountSummary[]> {

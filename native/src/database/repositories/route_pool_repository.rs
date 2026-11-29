@@ -1,7 +1,7 @@
 use crate::error::AppError;
 use crate::models::route_pool::{
     ProxyRequestRow, RoutePoolGroup, RoutePoolMemberAccount, RoutePoolStats, RoutePoolUsageLog,
-    RouteUsageBreakdown,
+    RouteUsageBreakdown, TrafficReplayCursor, TrafficReplayEvent, TrafficReplayPage,
 };
 use crate::services::route_pool_baseline_models::{
     default_models, normalize_models, resolve_stored_models,
@@ -205,15 +205,15 @@ impl RoutePoolRepository {
         if pending == 0 {
             return Ok(());
         }
-        let mut tx = pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(|err| AppError::Database {
-                code: "database.legacy_pool_converge_tx",
-                message: "Could not start legacy pool group convergence".to_string(),
-                details: Some(err.to_string()),
-                recoverable: false,
-            })?;
+        let mut tx =
+            pool.begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(|err| AppError::Database {
+                    code: "database.legacy_pool_converge_tx",
+                    message: "Could not start legacy pool group convergence".to_string(),
+                    details: Some(err.to_string()),
+                    recoverable: false,
+                })?;
         let pending: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM route_pool_groups WHERE legacy_group = 1")
                 .fetch_one(&mut *tx)
@@ -264,20 +264,20 @@ impl RoutePoolRepository {
                 sqlx::QueryBuilder::<sqlx::Sqlite>::new(
                     "UPDATE route_pool_members SET group_id = CASE                        WHEN group_id LIKE '%-out' THEN 'codex-out'                        WHEN group_id LIKE '%-archived' THEN 'codex-archived'                        ELSE 'codex-default' END, updated_at = ",
                 );
-                move_members.push_bind(&now);
-                move_members.push(
-                    " WHERE group_id IN (SELECT id FROM route_pool_groups WHERE legacy_group = 1)",
-                );
-                if referenced.is_empty() {
-                    move_members.push(" AND true");
-                } else {
-                    move_members.push(" AND group_id NOT IN (");
-                    let mut separated = move_members.separated(", ");
-                    for group_id in &referenced {
-                        separated.push_bind(group_id);
-                    }
-                    separated.push_unseparated(")");
+            move_members.push_bind(&now);
+            move_members.push(
+                " WHERE group_id IN (SELECT id FROM route_pool_groups WHERE legacy_group = 1)",
+            );
+            if referenced.is_empty() {
+                move_members.push(" AND true");
+            } else {
+                move_members.push(" AND group_id NOT IN (");
+                let mut separated = move_members.separated(", ");
+                for group_id in &referenced {
+                    separated.push_bind(group_id);
                 }
+                separated.push_unseparated(")");
+            }
             move_members
                 .build()
                 .execute(&mut *tx)
@@ -289,20 +289,19 @@ impl RoutePoolRepository {
                         error,
                     )
                 })?;
-            let mut delete_groups =
-                sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-                    "DELETE FROM route_pool_groups WHERE legacy_group = 1",
-                );
-                if referenced.is_empty() {
-                    delete_groups.push(" AND true");
-                } else {
-                    delete_groups.push(" AND id NOT IN (");
-                    let mut separated = delete_groups.separated(", ");
-                    for group_id in &referenced {
-                        separated.push_bind(group_id);
-                    }
-                    separated.push_unseparated(")");
+            let mut delete_groups = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "DELETE FROM route_pool_groups WHERE legacy_group = 1",
+            );
+            if referenced.is_empty() {
+                delete_groups.push(" AND true");
+            } else {
+                delete_groups.push(" AND id NOT IN (");
+                let mut separated = delete_groups.separated(", ");
+                for group_id in &referenced {
+                    separated.push_bind(group_id);
                 }
+                separated.push_unseparated(")");
+            }
             delete_groups
                 .build()
                 .execute(&mut *tx)
@@ -1332,6 +1331,92 @@ impl RoutePoolRepository {
             .collect())
     }
 
+    pub async fn list_traffic_replay_events(
+        pool: &SqlitePool,
+        since: &str,
+        until: &str,
+        cursor: Option<&TrafficReplayCursor>,
+        limit: i64,
+    ) -> Result<TrafficReplayPage, AppError> {
+        let cursor_clause = if cursor.is_some() {
+            " AND (ue.created_at > ? OR (ue.created_at = ? AND ue.id > ?))"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT ue.id, ue.created_at,
+                    COALESCE(a.platform, json_extract(ue.metadata_json, '$.platform'), '') AS platform,
+                    json_extract(ue.metadata_json, '$.client_key') AS client_key,
+                    ue.route_credential_id AS account_id,
+                    COALESCE(a.display_name, json_extract(ue.metadata_json, '$.route_credential_name')) AS account_name,
+                    ue.success,
+                    json_extract(ue.metadata_json, '$.attempt') AS attempt,
+                    ue.duration_ms,
+                    json_extract(ue.metadata_json, '$.requested_model') AS requested_model,
+                    json_extract(ue.metadata_json, '$.upstream_model') AS upstream_model,
+                    ue.price_usd_micros, ue.price_cny_micros, ue.price_currency, ue.price_source
+             FROM usage_events ue
+             LEFT JOIN route_credentials a ON a.id = ue.route_credential_id
+             WHERE ue.metric_type = 'request'
+               AND ue.created_at >= ?
+               AND ue.created_at < ?{cursor_clause}
+             ORDER BY ue.created_at ASC, ue.id ASC
+             LIMIT ?"
+        );
+        let mut query = sqlx::query(&sql).bind(since).bind(until);
+        if let Some(cursor) = cursor {
+            query = query
+                .bind(&cursor.created_at)
+                .bind(&cursor.created_at)
+                .bind(&cursor.id);
+        }
+        let fetch_limit = limit.max(0).saturating_add(1);
+        let rows = query
+            .bind(fetch_limit)
+            .fetch_all(pool)
+            .await
+            .map_err(|err| AppError::Database {
+                code: "database.traffic_replay_events",
+                message: "Could not load traffic replay events".to_string(),
+                details: Some(err.to_string()),
+                recoverable: true,
+            })?;
+        let has_more = rows.len() > limit.max(0) as usize;
+        let events: Vec<TrafficReplayEvent> = rows
+            .into_iter()
+            .take(limit.max(0) as usize)
+            .map(|row| TrafficReplayEvent {
+                id: row.get("id"),
+                created_at: row.get("created_at"),
+                platform: row.get("platform"),
+                client_key: row.get("client_key"),
+                account_id: row.get("account_id"),
+                account_name: row.get("account_name"),
+                success: row.get("success"),
+                attempt: row.get("attempt"),
+                duration_ms: row.get("duration_ms"),
+                requested_model: row.get("requested_model"),
+                upstream_model: row.get("upstream_model"),
+                price_usd_micros: row.get("price_usd_micros"),
+                price_cny_micros: row.get("price_cny_micros"),
+                price_currency: row.get("price_currency"),
+                price_source: row.get("price_source"),
+            })
+            .collect();
+        let next_cursor = has_more
+            .then(|| {
+                events.last().map(|event| TrafficReplayCursor {
+                    created_at: event.created_at.clone(),
+                    id: event.id.clone(),
+                })
+            })
+            .flatten();
+        Ok(TrafficReplayPage {
+            events,
+            next_cursor,
+        })
+    }
+
     pub async fn stats(
         pool: &SqlitePool,
         platform: &str,
@@ -2141,6 +2226,110 @@ mod tests {
 
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].created_at, "2026-08-20T00:00:00Z");
+    }
+
+    #[tokio::test]
+    async fn traffic_replay_page_is_stable_half_open_and_safe() {
+        let pool = crate::database::create_memory_pool().await.unwrap();
+        crate::database::run_migrations(&pool).await.unwrap();
+        let account_id = create_credential(&pool, "codex", "Replay account").await;
+
+        let rows = [
+            (
+                "request",
+                "2026-08-20T00:00:00Z",
+                "row-b",
+                &account_id,
+                r#"{"platform":"codex","route_credential_name":"Replay account","attempt":2,"requested_model":"client-model","upstream_model":"wire-model","success":true}"#,
+            ),
+            (
+                "request",
+                "2026-08-20T00:00:00Z",
+                "row-a",
+                &account_id,
+                r#"{"platform":"codex","route_credential_name":"Replay account","attempt":1,"success":false}"#,
+            ),
+            (
+                "request",
+                "2026-08-20T00:00:00Z",
+                "row-c",
+                &account_id,
+                r#"{"platform":"codex","route_credential_name":"Replay account"}"#,
+            ),
+            (
+                "request",
+                "2026-08-20T00:00:01Z",
+                "row-end",
+                &account_id,
+                r#"{"platform":"codex","route_credential_name":"Replay account"}"#,
+            ),
+            (
+                "token",
+                "2026-08-20T00:00:00Z",
+                "row-token",
+                &account_id,
+                r#"{}"#,
+            ),
+        ];
+        for (metric_type, created_at, id, account_id, metadata) in rows {
+            sqlx::query(
+                "INSERT INTO usage_events (id, route_credential_id, source_label, metric_type, amount, unit, metadata_json, created_at, price_usd_micros, price_currency, price_source) VALUES (?, ?, 'route_proxy', ?, 1, 'count', ?, ?, 1234, 'usd', 'upstream')",
+            )
+            .bind(id)
+            .bind(account_id)
+            .bind(metric_type)
+            .bind(metadata)
+            .bind(created_at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let first = RoutePoolRepository::list_traffic_replay_events(
+            &pool,
+            "2026-08-20T00:00:00Z",
+            "2026-08-20T00:00:01Z",
+            None,
+            2,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            first
+                .events
+                .iter()
+                .map(|event| event.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["row-a", "row-b"]
+        );
+        assert_eq!(first.events[0].attempt, Some(1));
+        assert_eq!(
+            first.events[1].upstream_model.as_deref(),
+            Some("wire-model")
+        );
+        assert_eq!(
+            first.next_cursor.as_ref().map(|cursor| cursor.id.as_str()),
+            Some("row-b")
+        );
+
+        let second = RoutePoolRepository::list_traffic_replay_events(
+            &pool,
+            "2026-08-20T00:00:00Z",
+            "2026-08-20T00:00:01Z",
+            first.next_cursor.as_ref(),
+            2,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            second
+                .events
+                .iter()
+                .map(|event| event.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["row-c"]
+        );
+        assert!(second.next_cursor.is_none());
     }
 
     #[tokio::test]

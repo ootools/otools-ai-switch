@@ -266,7 +266,9 @@ impl RoutePoolService {
         // 校验收窄为「账号存在且属于统一池」。
         for account_id in &account_ids {
             let account_platform = RouteCredentialRepository::platform_of(pool, account_id).await?;
-            if account_platform != crate::database::repositories::route_pool_repository::UNIFIED_POOL_PLATFORM {
+            if account_platform
+                != crate::database::repositories::route_pool_repository::UNIFIED_POOL_PLATFORM
+            {
                 return Err(AppError::Validation {
                     code: "validation.route_pool_platform_mismatch",
                     message: "Route pool account belongs to another platform".to_string(),
@@ -1644,6 +1646,4 @@ mod tests {
             _ => panic!("expected validation error"),
         }
     }
-
-
 }

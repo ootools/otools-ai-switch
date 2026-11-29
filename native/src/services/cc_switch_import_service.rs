@@ -747,9 +747,10 @@ fn prepare_provider(provider: ExternalClientProvider) -> PreparedExternalEntry {
     let entry_platform = platform_for_app_type(&provider.app_type);
     let body = match extract_api_credential(&provider) {
         Ok(extracted) => PreparedBody::Api(extracted),
-        Err(ExtractIssue::PlatformUnsupported) => PreparedBody::Skipped(
-            SkipBucket::OtherPlatform(None, provider.app_type.trim().to_string()),
-        ),
+        Err(ExtractIssue::PlatformUnsupported) => PreparedBody::Skipped(SkipBucket::OtherPlatform(
+            None,
+            provider.app_type.trim().to_string(),
+        )),
         Err(issue) => PreparedBody::Broken {
             kind: "api".to_string(),
             display_name: provider.display_name.trim().to_string(),

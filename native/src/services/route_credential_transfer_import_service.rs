@@ -351,7 +351,9 @@ mod tests {
         let normalized = normalize_transfer_items(&text, &[]).expect("normalize invalid provider");
         let item = normalized[0].as_ref().expect("clean item");
         assert_eq!(item.provider, None);
-        assert!(item.issue_codes.contains(&"transfer.metadata_field_ignored".to_string()));
+        assert!(item
+            .issue_codes
+            .contains(&"transfer.metadata_field_ignored".to_string()));
     }
 
     #[test]
@@ -1173,7 +1175,8 @@ mod tests {
         );
         // 别名（`seedance` → Ark）在导入时原样保留，由 `videogen` 的
         // `dialect_from_interface_format` 认——这样导入不承担归一化的责任。
-        let mut seedance = compatibility_item_with_dialect("codex", "seedance", "openai-compatibility");
+        let mut seedance =
+            compatibility_item_with_dialect("codex", "seedance", "openai-compatibility");
         seedance.insert(
             "api-key-entries".to_string(),
             json!([{"api-key": "seedance-key-material"}]),
@@ -1691,10 +1694,8 @@ mod tests {
 
         let mut unknown = api_item("codex-api-key", "codex", "openai-responses");
         unknown.insert("api-key".to_string(), json!("unknown-key"));
-        metadata_mut(&mut unknown)
-            .insert("display_name".to_string(), json!("Unknown source"));
-        metadata_mut(&mut unknown)
-            .insert("provider".to_string(), json!("mystery-relay"));
+        metadata_mut(&mut unknown).insert("display_name".to_string(), json!("Unknown source"));
+        metadata_mut(&mut unknown).insert("provider".to_string(), json!("mystery-relay"));
 
         import_route_credentials(&pool, import_input(vec![packy, unknown], false))
             .await
@@ -1871,7 +1872,9 @@ use crate::database::repositories::route_pool_repository::RoutePoolRepository;
 use crate::error::AppError;
 use crate::models::batch::NewBatch;
 use crate::models::platform::{ApiDialect, PlatformId};
-use crate::models::route_credential::{normalize_anthropic_api_key_field, AccountProvider, ModelMapping};
+use crate::models::route_credential::{
+    normalize_anthropic_api_key_field, AccountProvider, ModelMapping,
+};
 use crate::models::route_credential_transfer::{
     ImportRouteCredentialsInput, PreviewRouteCredentialImportInput, RouteCredentialImportOutcome,
     RouteCredentialImportPreview, RouteCredentialImportPreviewCounts,

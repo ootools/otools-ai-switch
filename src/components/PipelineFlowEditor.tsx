@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, Plus, Trash2 } from "lucide-react";
 import { HeaderRulesField, UserAgentField } from "./HeaderRulesField";
+import { MiddlewareDiagnostics } from "./MiddlewareDiagnostics";
 import { FailureRulesEditor } from "./FailureRulesEditor";
 import { useI18n } from "../lib/i18n";
 import type { BuiltinPluginDescriptor, DirectionConfig, PipelineConfig, PluginInstance } from "../lib/api/types";
@@ -114,8 +115,8 @@ function Lane({ direction, config, catalog, onChange }: {
   };
   const movePlugin = (index: number, delta: number) => {
     const target = index + delta;
-    if (target < 0 || target >= config.chain.length || direction === "recovery") return;
-    if (catalog.find(e => e.id === config.chain[index].id)?.stage !== catalog.find(e => e.id === config.chain[target].id)?.stage) return;
+    if (target < 0 || target >= config.chain.length) return;
+    if (direction !== "recovery" && catalog.find(e => e.id === config.chain[index].id)?.stage !== catalog.find(e => e.id === config.chain[target].id)?.stage) return;
     const chain = [...config.chain];
     [chain[index], chain[target]] = [chain[target], chain[index]];
     onChange({ ...config, chain });
@@ -148,7 +149,7 @@ function Lane({ direction, config, catalog, onChange }: {
       </div>
     ) : <>
       <div className="pipeline-list-heading">
-        <span>{direction === "recovery" ? "独立策略 · 展开查看触发条件和参数" : t("account.pipeline.orderHint")}</span>
+        <span>{direction === "recovery" ? "从上到下匹配 · 恢复动作采用首个决定，后续冲突记入诊断" : t("account.pipeline.orderHint")}</span>
         <span>{t("account.pipeline.enabledCount", { count: config.chain.filter((item) => item.enabled).length, total: config.chain.length })}</span>
       </div>
       {config.chain.length ? (
@@ -212,13 +213,12 @@ function Lane({ direction, config, catalog, onChange }: {
                   </div></details> : null}
                   {Boolean(descriptor?.rule_editor) ? <FailureRulesEditor stream={descriptor?.rule_editor === "stream"} health={descriptor?.rule_editor === "health"} config={item.config} defaults={{...descriptor?.defaults,legacy_rules:descriptor?.legacy_rules}} onChange={config => updateItem(index, { config })} /> : null}
                   <div className="pipeline-actions">
-                    {direction !== "recovery" ? <><button aria-label={`${t("account.pipeline.moveUp")} ${name}`} data-plain-text disabled={index === 0 || descriptor?.stage !== catalog.find(e => e.id === config.chain[index - 1]?.id)?.stage} onClick={() => movePlugin(index, -1)} type="button">
+                    <button aria-label={`${t("account.pipeline.moveUp")} ${name}`} data-plain-text disabled={index === 0 || (direction !== "recovery" && descriptor?.stage !== catalog.find(e => e.id === config.chain[index - 1]?.id)?.stage)} onClick={() => movePlugin(index, -1)} type="button">
                       <ArrowUp aria-hidden="true" size={14} />{t("account.pipeline.moveUp")}
                     </button>
-                    <button aria-label={`${t("account.pipeline.moveDown")} ${name}`} data-plain-text disabled={index === config.chain.length - 1 || descriptor?.stage !== catalog.find(e => e.id === config.chain[index + 1]?.id)?.stage} onClick={() => movePlugin(index, 1)} type="button">
+                    <button aria-label={`${t("account.pipeline.moveDown")} ${name}`} data-plain-text disabled={index === config.chain.length - 1 || (direction !== "recovery" && descriptor?.stage !== catalog.find(e => e.id === config.chain[index + 1]?.id)?.stage)} onClick={() => movePlugin(index, 1)} type="button">
                       <ArrowDown aria-hidden="true" size={14} />{t("account.pipeline.moveDown")}
                     </button>
-                    </> : null}
                     <button aria-label={`${t("account.pipeline.removePlugin")} ${name}`} className="pipeline-remove" data-plain-text onClick={() => removePlugin(index)} type="button">
                       <Trash2 aria-hidden="true" size={14} />{t("account.pipeline.removePlugin")}
                     </button>
@@ -245,25 +245,26 @@ function Lane({ direction, config, catalog, onChange }: {
 export function PipelineFlowEditor({ pipeline, catalog, onChange }: Props) {
   const { t } = useI18n();
   const id = useId();
-  const [direction, setDirection] = useState<Direction>(pipeline.version >= 2 && !pipeline.request.chain.length && pipeline.recovery?.chain.length ? "recovery" : "request");
+  const [direction, setDirection] = useState<"request" | "response">(pipeline.version >= 2 && !pipeline.request.chain.length && pipeline.recovery?.chain.length ? "response" : "request");
   const tabs = useRef(new Map<Direction, HTMLButtonElement>());
-  const directions: Direction[] = ["request", "response", "recovery"];
+  const directions: ("request" | "response")[] = ["request", "response"];
+  const tabLabel = (lane: "request" | "response") => t(lane === "response" ? "account.pipeline.responseAndErrors" : "account.pipeline.requestLane");
   return <section className="pipeline-settings" aria-label={t("account.pipeline.title")}>
     <div className="pipeline-tabs" role="tablist" aria-label={t("account.pipeline.direction")}>
       {directions.map((lane) => (
         <button
           aria-controls={`${id}-panel-${lane}`}
-          aria-label={t(laneKey(lane))}
+          aria-label={tabLabel(lane)}
           aria-selected={direction === lane}
           data-plain-text
           id={`${id}-tab-${lane}`}
           key={lane}
           onClick={() => setDirection(lane)}
           onKeyDown={(event) => {
-            let next: Direction;
+            let next: "request" | "response";
             if (event.key === "Home") next = "request";
-            else if (event.key === "End") next = "recovery";
-            else if (event.key === "ArrowLeft" || event.key === "ArrowRight") next = directions[(directions.indexOf(lane) + (event.key === "ArrowLeft" ? 2 : 1)) % 3];
+            else if (event.key === "End") next = "response";
+            else if (event.key === "ArrowLeft" || event.key === "ArrowRight") next = directions[(directions.indexOf(lane) + 1) % 2];
             else return;
             event.preventDefault();
             setDirection(next);
@@ -274,13 +275,25 @@ export function PipelineFlowEditor({ pipeline, catalog, onChange }: Props) {
           tabIndex={direction === lane ? 0 : -1}
           type="button"
         >
-          {t(laneKey(lane))}
-          <span aria-hidden="true">{pipeline[lane]?.chain.length ?? 0}</span>
+          {tabLabel(lane)}
+          <span aria-hidden="true">{(pipeline[lane]?.chain.length ?? 0) + (lane === "response" ? pipeline.recovery?.chain.length ?? 0 : 0)}</span>
         </button>
       ))}
     </div>
     <div aria-labelledby={`${id}-tab-${direction}`} id={`${id}-panel-${direction}`} role="tabpanel" tabIndex={0}>
-      <Lane catalog={catalog} config={pipeline[direction] ?? { mode: "process", chain: [] }} direction={direction} key={direction} onChange={(config) => onChange({ ...pipeline, [direction]: config })} />
+      {direction === "request" ? <Lane catalog={catalog} config={pipeline.request} direction="request" key="request" onChange={config=>onChange({...pipeline,request:config})}/> : <>
+        <section className="pipeline-response-section" aria-label={t("account.pipeline.responseContent")}>
+          <h3>{t("account.pipeline.responseContent")}</h3>
+          <p className="pipeline-section-hint">{t("account.pipeline.responseContentHint")}</p>
+          <Lane catalog={catalog} config={pipeline.response} direction="response" key="response" onChange={config=>onChange({...pipeline,response:config})}/>
+        </section>
+        <section className="pipeline-response-section" aria-label={t("account.pipeline.failureHandling")}>
+          <h3>{t("account.pipeline.failureHandling")}</h3>
+          <p className="pipeline-section-hint">{t("account.pipeline.failureHandlingHint")}</p>
+          <Lane catalog={catalog} config={pipeline.recovery ?? {mode:"process",chain:[]}} direction="recovery" key="recovery" onChange={config=>onChange({...pipeline,recovery:config})}/>
+        </section>
+      </>}
     </div>
+    <MiddlewareDiagnostics catalog={catalog} installedIds={[...pipeline.request.chain,...pipeline.response.chain,...pipeline.recovery?.chain ?? []].map(p=>p.id)}/>
   </section>;
 }

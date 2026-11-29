@@ -353,8 +353,16 @@ impl AccountProvider {
     }
 }
 
+/// Safe balance metadata derived from a saved relay balance snapshot.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RouteProxyAccountBalance {
+    pub remaining: Option<f64>,
+    pub unit: String,
+    pub unlimited: bool,
+}
+
 /// Display-only account data; never includes credential payloads or settings.
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RouteProxyAccountSummary {
     pub id: String,
     pub platform: String,
@@ -364,6 +372,8 @@ pub struct RouteProxyAccountSummary {
     pub status: String,
     pub max_concurrency: i64,
     pub active_request_count: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub balance: Option<RouteProxyAccountBalance>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow, PartialEq)]
@@ -618,6 +628,9 @@ pub struct RouteCredentialPageRequest {
     pub page_size: i64,
     #[serde(default)]
     pub filters: Vec<String>,
+    /// Optional case-insensitive search over safe account identity fields.
+    #[serde(default)]
+    pub keyword: Option<String>,
     #[serde(default)]
     pub pool_scope: RouteCredentialPoolScope,
     #[serde(default)]
@@ -679,6 +692,9 @@ pub struct ReorderRouteCredentialInput {
     pub next_account_id: Option<String>,
     #[serde(default)]
     pub filters: Vec<String>,
+    /// Preserve the active keyword filter when validating reorder neighbors.
+    #[serde(default)]
+    pub keyword: Option<String>,
     #[serde(default)]
     pub pool_scope: RouteCredentialPoolScope,
     pub page_size: i64,
@@ -807,9 +823,8 @@ pub fn normalize_anthropic_api_key_field(value: Option<&str>) -> Result<&'static
 #[cfg(test)]
 mod tests {
     use super::{
-        RouteCredentialFailurePolicy, RouteFailureClass,
-        DEFAULT_ROUTE_CREDENTIAL_COOLDOWN_SECONDS, DEFAULT_ROUTE_CREDENTIAL_RETRY_COUNT,
-        DEFAULT_ROUTE_CREDENTIAL_RETRY_INTERVAL_MS,
+        RouteCredentialFailurePolicy, RouteFailureClass, DEFAULT_ROUTE_CREDENTIAL_COOLDOWN_SECONDS,
+        DEFAULT_ROUTE_CREDENTIAL_RETRY_COUNT, DEFAULT_ROUTE_CREDENTIAL_RETRY_INTERVAL_MS,
         DEFAULT_ROUTE_CREDENTIAL_SEMANTIC_ERROR_THRESHOLD,
         DEFAULT_ROUTE_CREDENTIAL_STREAM_CONTINUE_MAX,
         DEFAULT_ROUTE_CREDENTIAL_STREAM_PRELUDE_WAIT_MS, MAX_ROUTE_CREDENTIAL_CLASS_RETRY_COUNT,
@@ -1041,7 +1056,10 @@ mod tests {
             "failure_policy": {"stream_prelude_wait_ms": 1_500}
         }))
         .expect("tuned policy");
-        assert_eq!(tuned.stream_prelude_wait(), Some(Duration::from_millis(1_500)));
+        assert_eq!(
+            tuned.stream_prelude_wait(),
+            Some(Duration::from_millis(1_500))
+        );
 
         let disabled = RouteCredentialFailurePolicy::from_config_value(&json!({
             "failure_policy": {"stream_prelude_wait_ms": 0}

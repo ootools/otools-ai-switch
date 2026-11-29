@@ -12,10 +12,7 @@ const PREVIOUS_MIGRATION: i64 = 202611040001;
 /// sqlx 0.8 的 Migrator 没有公开单版本 apply；这里按 run 的语义轻量重放：
 /// 执行迁移 SQL + 写 `_sqlx_migrations` 记账行。记账与真实文件的一致性由
 /// migration_checksum_manifest_tests 兜底。
-async fn apply_migration(
-    pool: &sqlx::SqlitePool,
-    migration: &sqlx::migrate::Migration,
-) {
+async fn apply_migration(pool: &sqlx::SqlitePool, migration: &sqlx::migrate::Migration) {
     // 轻量重放不走 Migrator.run，记账表要先补齐（schema 与 sqlx 自建的一致）。
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL, installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, success BOOLEAN NOT NULL, checksum BLOB NOT NULL, execution_time BIGINT NOT NULL);",
@@ -60,16 +57,66 @@ async fn apply_remaining_migrations(pool: &sqlx::SqlitePool) {
 async fn seed_legacy_pools(pool: &sqlx::SqlitePool) {
     // SaaS 表由独立的 SaaS 迁移链创建（应用里在 SaaS 初始化时执行）；先真实地
     // 跑一遍，后续的 SaaS 行才有落点。
-        sqlx::raw_sql(include_str!("../../resources/legacy-saas-migrations/0001_saas.sql")).execute(pool).await.expect("historical SaaS fixture");
-    sqlx::raw_sql(include_str!("../../resources/legacy-saas-migrations/0002_password_login.sql")).execute(pool).await.expect("historical SaaS fixture");
-    sqlx::raw_sql(include_str!("../../resources/legacy-saas-migrations/0003_growth.sql")).execute(pool).await.expect("historical SaaS fixture");
-    sqlx::raw_sql(include_str!("../../resources/legacy-saas-migrations/0004_daily_subscription.sql")).execute(pool).await.expect("historical SaaS fixture");
-    sqlx::raw_sql(include_str!("../../resources/legacy-saas-migrations/0005_image_billing.sql")).execute(pool).await.expect("historical SaaS fixture");
-    sqlx::raw_sql(include_str!("../../resources/legacy-saas-migrations/0006_claude_model_sync.sql")).execute(pool).await.expect("historical SaaS fixture");
-    sqlx::raw_sql(include_str!("../../resources/legacy-saas-migrations/0007_video_billing.sql")).execute(pool).await.expect("historical SaaS fixture");
-    sqlx::raw_sql(include_str!("../../resources/legacy-saas-migrations/0008_video_price_per_second.sql")).execute(pool).await.expect("historical SaaS fixture");
-    sqlx::raw_sql(include_str!("../../resources/legacy-saas-migrations/0009_audio_billing.sql")).execute(pool).await.expect("historical SaaS fixture");
-    sqlx::raw_sql(include_str!("../../resources/legacy-saas-migrations/0010_audio_transcribe_billing.sql")).execute(pool).await.expect("historical SaaS fixture");
+    sqlx::raw_sql(include_str!(
+        "../../resources/legacy-saas-migrations/0001_saas.sql"
+    ))
+    .execute(pool)
+    .await
+    .expect("historical SaaS fixture");
+    sqlx::raw_sql(include_str!(
+        "../../resources/legacy-saas-migrations/0002_password_login.sql"
+    ))
+    .execute(pool)
+    .await
+    .expect("historical SaaS fixture");
+    sqlx::raw_sql(include_str!(
+        "../../resources/legacy-saas-migrations/0003_growth.sql"
+    ))
+    .execute(pool)
+    .await
+    .expect("historical SaaS fixture");
+    sqlx::raw_sql(include_str!(
+        "../../resources/legacy-saas-migrations/0004_daily_subscription.sql"
+    ))
+    .execute(pool)
+    .await
+    .expect("historical SaaS fixture");
+    sqlx::raw_sql(include_str!(
+        "../../resources/legacy-saas-migrations/0005_image_billing.sql"
+    ))
+    .execute(pool)
+    .await
+    .expect("historical SaaS fixture");
+    sqlx::raw_sql(include_str!(
+        "../../resources/legacy-saas-migrations/0006_claude_model_sync.sql"
+    ))
+    .execute(pool)
+    .await
+    .expect("historical SaaS fixture");
+    sqlx::raw_sql(include_str!(
+        "../../resources/legacy-saas-migrations/0007_video_billing.sql"
+    ))
+    .execute(pool)
+    .await
+    .expect("historical SaaS fixture");
+    sqlx::raw_sql(include_str!(
+        "../../resources/legacy-saas-migrations/0008_video_price_per_second.sql"
+    ))
+    .execute(pool)
+    .await
+    .expect("historical SaaS fixture");
+    sqlx::raw_sql(include_str!(
+        "../../resources/legacy-saas-migrations/0009_audio_billing.sql"
+    ))
+    .execute(pool)
+    .await
+    .expect("historical SaaS fixture");
+    sqlx::raw_sql(include_str!(
+        "../../resources/legacy-saas-migrations/0010_audio_transcribe_billing.sql"
+    ))
+    .execute(pool)
+    .await
+    .expect("historical SaaS fixture");
     // 旧形状：三个平台各自的账号与视图组；claude-default 被 SaaS 引用（销售分组）；
     // 多平台 key 并存；一个 base_url 可识别出 openrouter 的 API 账号。
     pool.execute(
@@ -171,12 +218,11 @@ async fn unified_pool_migration_unifies_identity_and_marks_legacy_groups() {
     );
 
     // ── 组标记：codex 视图组非 legacy；迁移链种子的其余平台组标 legacy；组尚未删除 ──
-    let legacy_counts: (i64, i64) = sqlx::query_as(
-        "SELECT SUM(legacy_group), SUM(1 - legacy_group) FROM route_pool_groups",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let legacy_counts: (i64, i64) =
+        sqlx::query_as("SELECT SUM(legacy_group), SUM(1 - legacy_group) FROM route_pool_groups")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(legacy_counts, (18, 3), "7 platforms x 3 views, codex stays");
     let marked: Vec<String> = sqlx::query_scalar(
         "SELECT id FROM route_pool_groups WHERE legacy_group = 1 AND id IN ('claude-default','gemini-default')",
@@ -187,12 +233,11 @@ async fn unified_pool_migration_unifies_identity_and_marks_legacy_groups() {
     assert_eq!(marked, ["claude-default", "gemini-default"]);
 
     // ── serves_local：默认组与 SaaS 销售分组参与服务；未入池 / 已归档不参与 ──
-    let serving: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM route_pool_groups WHERE serves_local = 1 ORDER BY id",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
+    let serving: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM route_pool_groups WHERE serves_local = 1 ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
     assert_eq!(serving.len(), 7, "one serving default group per platform");
     let non_serving: Vec<String> = sqlx::query_scalar(
         "SELECT id FROM route_pool_groups WHERE serves_local = 0 AND id IN ('codex-out','codex-archived') ORDER BY id",
@@ -209,7 +254,10 @@ async fn unified_pool_migration_unifies_identity_and_marks_legacy_groups() {
     .fetch_optional(&pool)
     .await
     .unwrap();
-    assert!(index_name.is_none(), "one-active unique index must be dropped");
+    assert!(
+        index_name.is_none(),
+        "one-active unique index must be dropped"
+    );
 
     // ── 只留一把 key ──
     let keys: Vec<(String, String)> =
@@ -218,18 +266,18 @@ async fn unified_pool_migration_unifies_identity_and_marks_legacy_groups() {
             .await
             .unwrap();
     assert_eq!(keys, [("codex".to_string(), "sk-codex-main".to_string())]);
-    let aliases: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM route_proxy_key_aliases WHERE platform!='codex'")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let aliases: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM route_proxy_key_aliases WHERE platform!='codex'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(aliases, 0);
 
     // ── 游标只剩 codex ──
-    let cursors: Vec<String> =
-        sqlx::query_scalar("SELECT platform FROM route_pool_cursors")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+    let cursors: Vec<String> = sqlx::query_scalar("SELECT platform FROM route_pool_cursors")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
     assert_eq!(cursors, ["codex"]);
 }
 
@@ -245,14 +293,18 @@ async fn legacy_pool_convergence_deletes_unreferenced_groups_and_preserves_saas(
         .await
         .expect("convergence");
 
-    let groups: Vec<String> =
-        sqlx::query_scalar("SELECT id FROM route_pool_groups ORDER BY id")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+    let groups: Vec<String> = sqlx::query_scalar("SELECT id FROM route_pool_groups ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         groups,
-        ["claude-default", "codex-archived", "codex-default", "codex-out"]
+        [
+            "claude-default",
+            "codex-archived",
+            "codex-default",
+            "codex-out"
+        ]
     );
 
     let memberships: Vec<(String, String)> = sqlx::query_as(

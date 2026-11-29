@@ -5,15 +5,18 @@ use crate::database::repositories::route_credential_repository::RouteCredentialR
 use crate::database::repositories::route_pool_repository::RoutePoolRepository;
 use crate::error::AppError;
 use crate::models::batch::NewBatch;
+use crate::models::external_client_import::{
+    EXTERNAL_CLIENT_MAX_ITEMS, EXTERNAL_CLIENT_MAX_SOURCE_BYTES,
+};
 use crate::models::platform::{ApiDialect, PlatformId, PlatformOperation};
 use crate::models::route_credential::{
     is_fallback_mapping, is_masked_secret_payload, normalize_anthropic_api_key_field,
-    AccountProvider, CopyRouteCredentialInput, CreateApiRouteCredentialInput, ImportOfficialFilesInput,
-    ImportOfficialTextInput, ModelMapping, ReorderRouteCredentialInput, RouteCredential,
-    RouteCredentialFailurePolicy, RouteCredentialImportFailure, RouteCredentialImportResult,
-    RouteCredentialPage, RouteCredentialPageRequest, RouteProxyAccountSummary, UpdateRouteCredentialInput,
-    CLAUDE_MODEL_SLOTS, CLAUDE_SUBAGENT_MODEL_ALIAS, FALLBACK_MODEL_ALIAS,
-    MAX_ROUTE_CREDENTIAL_COOLDOWN_SECONDS,
+    AccountProvider, CopyRouteCredentialInput, CreateApiRouteCredentialInput,
+    ImportOfficialFilesInput, ImportOfficialTextInput, ModelMapping, ReorderRouteCredentialInput,
+    RouteCredential, RouteCredentialFailurePolicy, RouteCredentialImportFailure,
+    RouteCredentialImportResult, RouteCredentialPage, RouteCredentialPageRequest,
+    RouteProxyAccountSummary, UpdateRouteCredentialInput, CLAUDE_MODEL_SLOTS,
+    CLAUDE_SUBAGENT_MODEL_ALIAS, FALLBACK_MODEL_ALIAS, MAX_ROUTE_CREDENTIAL_COOLDOWN_SECONDS,
 };
 use crate::models::route_credential_model::{
     RouteCredentialModelState, MODEL_STATUS_OK, MODEL_STATUS_PAUSED,
@@ -28,7 +31,6 @@ use crate::services::cc_switch_import_service::ExtractedApiCredential;
 use crate::services::cpa_import_service::{parse_cpa_text, ParsedOfficialCredential};
 use crate::services::external_client_import_service::{build_payload, PreparedBody};
 use crate::services::external_client_json_import_service;
-use crate::models::external_client_import::{EXTERNAL_CLIENT_MAX_ITEMS, EXTERNAL_CLIENT_MAX_SOURCE_BYTES};
 use crate::services::platform_capability_service::PlatformCapabilityService;
 use crate::services::route_credential_activity::RouteCredentialActivityRegistry;
 use crate::services::route_credential_transfer_import_service::{
@@ -172,14 +174,19 @@ impl RouteCredentialService {
         validate_required("base_url", &input.base_url)?;
         // 在 `platform` 被 shadow 成 `&str` 之前校验：合法取值**按平台分**。
         validate_interface_format(platform, &input.interface_format)?;
-        let provider = input.provider.as_deref().map(|value| {
-            AccountProvider::parse_api(value).ok_or_else(|| AppError::Validation {
-                code: "validation.account_provider",
-                message: "API provider must be custom, openrouter, packycode, or agentrouter".to_string(),
-                details: None,
-                recoverable: true,
+        let provider = input
+            .provider
+            .as_deref()
+            .map(|value| {
+                AccountProvider::parse_api(value).ok_or_else(|| AppError::Validation {
+                    code: "validation.account_provider",
+                    message: "API provider must be custom, openrouter, packycode, or agentrouter"
+                        .to_string(),
+                    details: None,
+                    recoverable: true,
+                })
             })
-        }).transpose()?;
+            .transpose()?;
         let platform = platform.as_str();
         crate::services::responses_plaintext_reasoning::validate(
             input
@@ -289,7 +296,10 @@ impl RouteCredentialService {
             config[RELAY_BALANCE_CONFIG_KEY] = serde_json::to_value(relay_balance)?;
         }
         let mut pipeline = crate::models::pipeline::resolve_pipeline(&config.to_string());
-        pipeline.recovery.chain = crate::models::pipeline::recovery_plugins(RouteCredentialFailurePolicy::default(), false);
+        pipeline.recovery.chain = crate::models::pipeline::recovery_plugins(
+            RouteCredentialFailurePolicy::default(),
+            false,
+        );
         config["pipeline"] = serde_json::to_value(pipeline)?;
         let config_json = config.to_string();
         let preview_json = input.preview_json.unwrap_or_else(|| {
@@ -334,8 +344,7 @@ impl RouteCredentialService {
         let mut imported = Vec::with_capacity(parsed.credentials.len());
 
         for credential in parsed.credentials {
-            imported
-                .push(create_batch_credential(pool, batch_id.clone(), credential).await?);
+            imported.push(create_batch_credential(pool, batch_id.clone(), credential).await?);
         }
 
         best_effort_sync(pool, pool_platform).await;
@@ -358,7 +367,8 @@ impl RouteCredentialService {
                 let file = tokio::fs::File::open(&path).await?;
                 let mut content = Vec::new();
                 file.take((EXTERNAL_CLIENT_MAX_SOURCE_BYTES + 1) as u64)
-                    .read_to_end(&mut content).await?;
+                    .read_to_end(&mut content)
+                    .await?;
                 validate_batch_source_size(content.len())?;
                 let content = std::str::from_utf8(&content).map_err(|_| AppError::Validation {
                     code: "external_import.export_invalid",
@@ -367,10 +377,12 @@ impl RouteCredentialService {
                     recoverable: true,
                 })?;
                 parse_batch_credentials_file(&path, content)
-            }.await;
+            }
+            .await;
             match result {
                 Ok(mut file) => {
-                    if parsed.credentials.len() + file.credentials.len() > EXTERNAL_CLIENT_MAX_ITEMS {
+                    if parsed.credentials.len() + file.credentials.len() > EXTERNAL_CLIENT_MAX_ITEMS
+                    {
                         parsed.failed.push(RouteCredentialImportFailure {
                             label: path,
                             error: "单次最多导入 2000 个账号条目。".to_string(),
@@ -397,7 +409,10 @@ impl RouteCredentialService {
         }
 
         best_effort_sync(pool, pool_platform).await;
-        Ok(RouteCredentialImportResult { imported, failed: parsed.failed })
+        Ok(RouteCredentialImportResult {
+            imported,
+            failed: parsed.failed,
+        })
     }
 
     pub async fn update(
@@ -443,7 +458,8 @@ impl RouteCredentialService {
                 if normalized != current.provider {
                     return Err(AppError::Validation {
                         code: "validation.official_provider_immutable",
-                        message: "An official subscription's provider cannot be reassigned".to_string(),
+                        message: "An official subscription's provider cannot be reassigned"
+                            .to_string(),
                         details: None,
                         recoverable: true,
                     });
@@ -451,7 +467,8 @@ impl RouteCredentialService {
             } else if AccountProvider::parse_api(&normalized).is_none() {
                 return Err(AppError::Validation {
                     code: "validation.account_provider",
-                    message: "API provider must be custom, openrouter, packycode, or agentrouter".to_string(),
+                    message: "API provider must be custom, openrouter, packycode, or agentrouter"
+                        .to_string(),
                     details: None,
                     recoverable: true,
                 });
@@ -463,10 +480,7 @@ impl RouteCredentialService {
         if let Ok(config) = serde_json::from_str::<Value>(&input.config_json) {
             if let Some(mappings) = config.get("model_mappings") {
                 let encoded = mappings.to_string();
-                validate_model_mappings(
-                    &encoded,
-                    declares_modality_capability(&encoded),
-                )?;
+                validate_model_mappings(&encoded, declares_modality_capability(&encoded))?;
             }
         }
         // A client that was handed a masked payload instead of the real secret
@@ -1195,9 +1209,21 @@ fn validate_failure_policy_config(config_json: &str) -> Result<(), AppError> {
     let Ok(config) = serde_json::from_str::<Value>(config_json) else {
         return Ok(());
     };
-    if config.get("pipeline").and_then(|p| p.get("version")).and_then(Value::as_u64) == Some(2) {
-        let pipeline: crate::models::pipeline::PipelineConfig = serde_json::from_value(config["pipeline"].clone())
-            .map_err(|e| AppError::Validation {code:"validation.pipeline",message:"中间件配置无效".into(),details:Some(e.to_string()),recoverable:true})?;
+    if config
+        .get("pipeline")
+        .and_then(|p| p.get("version"))
+        .and_then(Value::as_u64)
+        == Some(2)
+    {
+        let pipeline: crate::models::pipeline::PipelineConfig =
+            serde_json::from_value(config["pipeline"].clone()).map_err(|e| {
+                AppError::Validation {
+                    code: "validation.pipeline",
+                    message: "中间件配置无效".into(),
+                    details: Some(e.to_string()),
+                    recoverable: true,
+                }
+            })?;
         crate::models::pipeline::validate_pipeline(&pipeline)?;
     }
     if config.get("failure_policy").is_none() {
@@ -1226,8 +1252,10 @@ fn validate_failure_policy_config(config_json: &str) -> Result<(), AppError> {
 ///
 /// 音频方言只有 `openai`，与文本的 `openai` **同名**，所以不需要单独一条。
 fn validate_interface_format(_platform: PlatformId, value: &str) -> Result<(), AppError> {
-    if matches!(value, "openai" | "openai-responses" | "anthropic" | "gemini")
-        || crate::videogen::protocol::dialect_from_interface_format(value).is_some()
+    if matches!(
+        value,
+        "openai" | "openai-responses" | "anthropic" | "gemini"
+    ) || crate::videogen::protocol::dialect_from_interface_format(value).is_some()
     {
         return Ok(());
     }
@@ -1323,12 +1351,15 @@ fn parse_batch_credentials_text(text: &str) -> Result<ParsedBatchImport, AppErro
                 recoverable: true,
             });
         }
-        let accounts = value.get("accounts").and_then(Value::as_array).ok_or_else(|| AppError::Validation {
-            code: "external_import.export_invalid",
-            message: "Sub2API 导出必须包含 accounts 数组。".to_string(),
-            details: None,
-            recoverable: true,
-        })?;
+        let accounts = value
+            .get("accounts")
+            .and_then(Value::as_array)
+            .ok_or_else(|| AppError::Validation {
+                code: "external_import.export_invalid",
+                message: "Sub2API 导出必须包含 accounts 数组。".to_string(),
+                details: None,
+                recoverable: true,
+            })?;
         if accounts.len() > EXTERNAL_CLIENT_MAX_ITEMS {
             return Err(batch_items_limit());
         }
@@ -1363,11 +1394,15 @@ fn parse_batch_credentials_text(text: &str) -> Result<ParsedBatchImport, AppErro
         for (index, entry) in entries.into_iter().enumerate() {
             let issue = match entry.body {
                 PreparedBody::Api(api) => {
-                    parsed.credentials.push(ParsedBatchCredential::PreparedApi(api));
+                    parsed
+                        .credentials
+                        .push(ParsedBatchCredential::PreparedApi(api));
                     continue;
                 }
                 PreparedBody::Official(official) => {
-                    parsed.credentials.push(ParsedBatchCredential::Official(official));
+                    parsed
+                        .credentials
+                        .push(ParsedBatchCredential::Official(official));
                     continue;
                 }
                 PreparedBody::Broken { issue_code, .. } => issue_code,
@@ -1384,7 +1419,10 @@ fn parse_batch_credentials_text(text: &str) -> Result<ParsedBatchImport, AppErro
     if credentials.len() > EXTERNAL_CLIENT_MAX_ITEMS {
         return Err(batch_items_limit());
     }
-    Ok(ParsedBatchImport { credentials, failed: Vec::new() })
+    Ok(ParsedBatchImport {
+        credentials,
+        failed: Vec::new(),
+    })
 }
 
 fn validate_batch_source_size(bytes: usize) -> Result<(), AppError> {
@@ -1420,7 +1458,10 @@ fn external_entry_issue_message(issue: &str) -> String {
     format!("{reason}（{issue}）")
 }
 
-fn parse_legacy_batch_value(value: Value, text: &str) -> Result<Vec<ParsedBatchCredential>, AppError> {
+fn parse_legacy_batch_value(
+    value: Value,
+    text: &str,
+) -> Result<Vec<ParsedBatchCredential>, AppError> {
     let items = match value {
         Value::Object(object) if object.contains_key("accounts") => {
             return parse_official_credentials_text(text).map(|credentials| {
@@ -1468,10 +1509,7 @@ fn parse_legacy_batch_value(value: Value, text: &str) -> Result<Vec<ParsedBatchC
     Ok(parsed)
 }
 
-fn parse_batch_credentials_file(
-    path: &str,
-    content: &str,
-) -> Result<ParsedBatchImport, AppError> {
+fn parse_batch_credentials_file(path: &str, content: &str) -> Result<ParsedBatchImport, AppError> {
     parse_batch_credentials_text(content)
         .map(|mut parsed| {
             for failure in &mut parsed.failed {
@@ -1480,19 +1518,19 @@ fn parse_batch_credentials_file(
             parsed
         })
         .map_err(|error| match error {
-        AppError::Validation {
-            code,
-            message,
-            details,
-            recoverable,
-        } => AppError::Validation {
-            code,
-            message: format!("{path}: {message}"),
-            details,
-            recoverable,
-        },
-        other => other,
-    })
+            AppError::Validation {
+                code,
+                message,
+                details,
+                recoverable,
+            } => AppError::Validation {
+                code,
+                message: format!("{path}: {message}"),
+                details,
+                recoverable,
+            },
+            other => other,
+        })
 }
 
 async fn create_batch_credential(
@@ -1594,9 +1632,7 @@ fn is_api_batch_item(item: &Map<String, Value>) -> bool {
             })
 }
 
-fn normalize_api_batch_item(
-    item: &Map<String, Value>,
-) -> Result<NormalizedImportItem, AppError> {
+fn normalize_api_batch_item(item: &Map<String, Value>) -> Result<NormalizedImportItem, AppError> {
     let text = Value::Array(vec![Value::Object(item.clone())]).to_string();
     let normalized = normalize_transfer_items(&text, &[])?;
     let result = normalized.into_iter().next().expect("one transfer item");
@@ -1606,14 +1642,15 @@ fn normalize_api_batch_item(
             // A bare `api-key` + `base-url` with no cpa_section/type carries no dialect.
             // Unified pool default is codex (openai-responses); entries that do declare a
             // section are resolved by the transfer engine from that section instead.
-            let interface_format = default_api_interface_format(PlatformId::Codex).ok_or_else(
-                || AppError::Validation {
-                    code: "validation.cpa_api_interface_format",
-                    message: "API Key CPA requires an explicit interface format".to_string(),
-                    details: None,
-                    recoverable: true,
-                },
-            )?;
+            let interface_format =
+                default_api_interface_format(PlatformId::Codex).ok_or_else(|| {
+                    AppError::Validation {
+                        code: "validation.cpa_api_interface_format",
+                        message: "API Key CPA requires an explicit interface format".to_string(),
+                        details: None,
+                        recoverable: true,
+                    }
+                })?;
             let choice = TransferPlatformChoice {
                 item_index: 0,
                 platform: PlatformId::Codex.as_str().to_string(),
@@ -1651,8 +1688,7 @@ fn default_api_interface_format(platform: PlatformId) -> Option<&'static str> {
 /// **这是池不串味的关键判据。** 模态账号与文本账号住在同一个池里，而文本请求不做
 /// 能力过滤，只靠模型名精确匹配排除异类；所以模态账号必须**显式列出模型**。
 fn declares_modality_capability(value: &str) -> bool {
-    const MODALITY_CAPABILITIES: [&str; 3] =
-        ["video.generate", "audio.generate", "image.generate"];
+    const MODALITY_CAPABILITIES: [&str; 3] = ["video.generate", "audio.generate", "image.generate"];
     serde_json::from_str::<Vec<ModelMapping>>(value)
         .map(|mappings| {
             mappings.iter().any(|mapping| {
@@ -1755,14 +1791,13 @@ pub async fn update_claude_account_slot_mappings(
     let merged_slots_json = serde_json::to_string(&slots)?;
     validate_model_mappings(&merged_slots_json, false)?;
 
-    let mut config: Value = serde_json::from_str(&credential.config_json).map_err(|err| {
-        AppError::Validation {
+    let mut config: Value =
+        serde_json::from_str(&credential.config_json).map_err(|err| AppError::Validation {
             code: "validation.claude_slot_config_invalid",
             message: "Account config could not be read".to_string(),
             details: Some(err.to_string()),
             recoverable: false,
-        }
-    })?;
+        })?;
     let existing: Vec<Value> = config
         .get("model_mappings")
         .and_then(Value::as_array)
@@ -1911,12 +1946,19 @@ mod tests {
 
         // General mapping survives; the old subagent role row is removed.
         assert_eq!(mappings.len(), 3);
-        assert!(mappings.iter().any(|m| m["from"] == "gpt-5" && m["to"] == "upstream-gpt"));
+        assert!(mappings
+            .iter()
+            .any(|m| m["from"] == "gpt-5" && m["to"] == "upstream-gpt"));
         assert!(!mappings.iter().any(|m| m["from"] == "claude-subagent"));
-        let opus = mappings.iter().find(|m| m["from"] == "claude-opus-alias").expect("opus");
+        let opus = mappings
+            .iter()
+            .find(|m| m["from"] == "claude-opus-alias")
+            .expect("opus");
         assert_eq!(opus["to"], "new-opus");
         assert_eq!(opus["supports_1m"], true);
-        assert!(mappings.iter().any(|m| m["from"] == "claude-haiku-alias" && m["to"] == "new-haiku"));
+        assert!(mappings
+            .iter()
+            .any(|m| m["from"] == "claude-haiku-alias" && m["to"] == "new-haiku"));
     }
 
     #[tokio::test]
@@ -2073,9 +2115,8 @@ mod tests {
 
     #[test]
     fn rejects_placeholder_model_mapping() {
-        let error =
-            validate_model_mappings(r#"[{"from":"gpt-5","to":"upstream-model"}]"#, false)
-                .expect_err("placeholder should be rejected");
+        let error = validate_model_mappings(r#"[{"from":"gpt-5","to":"upstream-model"}]"#, false)
+            .expect_err("placeholder should be rejected");
 
         match error {
             AppError::Validation { code, message, .. } => {
@@ -2426,37 +2467,75 @@ mod tests {
             "platform": "codex", "display_name": "Relay", "api_key": "sk-test",
             "base_url": "https://relay.example/v1", "interface_format": "openai",
             "model_mappings_json": "[]", "provider": "packycode"
-        })).unwrap();
-        let created = RouteCredentialService::create_api(&pool, input).await.unwrap();
+        }))
+        .unwrap();
+        let created = RouteCredentialService::create_api(&pool, input)
+            .await
+            .unwrap();
         assert_eq!(created.provider, "packycode");
         let update: UpdateRouteCredentialInput = serde_json::from_value(json!({
             "display_name": "Renamed relay", "email": null, "status": "ok",
             "route_priority": 3, "max_concurrency": 5,
             "secret_payload_json": created.secret_payload_json,
             "config_json": created.config_json, "preview_json": created.preview_json
-        })).unwrap();
-        let renamed = RouteCredentialService::update(&pool, created.id.clone(), update.clone()).await.unwrap();
-        assert_eq!(renamed.provider, "packycode", "omitted provider must not erase source");
+        }))
+        .unwrap();
+        let renamed = RouteCredentialService::update(&pool, created.id.clone(), update.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            renamed.provider, "packycode",
+            "omitted provider must not erase source"
+        );
         let mut value = serde_json::to_value(update).unwrap();
         value["provider"] = json!("custom");
-        let changed = RouteCredentialService::update(&pool, created.id, serde_json::from_value(value).unwrap()).await.unwrap();
+        let changed = RouteCredentialService::update(
+            &pool,
+            created.id,
+            serde_json::from_value(value).unwrap(),
+        )
+        .await
+        .unwrap();
         assert_eq!(changed.provider, "custom");
-        assert_eq!(serde_json::from_str::<Value>(&changed.config_json).unwrap()["interface_format"], "openai");
+        assert_eq!(
+            serde_json::from_str::<Value>(&changed.config_json).unwrap()["interface_format"],
+            "openai"
+        );
     }
 
     #[tokio::test]
     async fn official_copy_preserves_vendor_and_rejects_provider_reassignment() {
         let pool = crate::database::create_memory_pool().await.unwrap();
         crate::database::run_migrations(&pool).await.unwrap();
-        let official = RouteCredentialRepository::create(&pool, "claude", "official", "Subscription", None, "ok", None, "{}", "{}", "{}").await.unwrap();
-        let copied = RouteCredentialService::copy(&pool, official.id.clone()).await.unwrap();
+        let official = RouteCredentialRepository::create(
+            &pool,
+            "claude",
+            "official",
+            "Subscription",
+            None,
+            "ok",
+            None,
+            "{}",
+            "{}",
+            "{}",
+        )
+        .await
+        .unwrap();
+        let copied = RouteCredentialService::copy(&pool, official.id.clone())
+            .await
+            .unwrap();
         assert_eq!(copied.provider, "claude");
         let update: UpdateRouteCredentialInput = serde_json::from_value(json!({
             "display_name": "Subscription", "email": null, "status": "ok", "route_priority": 3,
             "max_concurrency": 5, "secret_payload_json": "{}", "config_json": "{}", "preview_json": "{}",
             "provider": "openai"
         })).unwrap();
-        assert!(RouteCredentialService::update(&pool, official.id, update).await.is_err(), "official source changes would invalidate authentication");
+        assert!(
+            RouteCredentialService::update(&pool, official.id, update)
+                .await
+                .is_err(),
+            "official source changes would invalidate authentication"
+        );
     }
 
     #[tokio::test]
@@ -3665,7 +3744,7 @@ mod tests {
                     relay_balance_provider: Some("new_api".into()),
                     relay_balance_access_token: token.clone(),
                     relay_balance_access_token_user_id: None,
-                provider: None,
+                    provider: None,
                 },
             )
             .await
@@ -3713,7 +3792,7 @@ mod tests {
                     relay_balance_provider: provider.clone(),
                     relay_balance_access_token: None,
                     relay_balance_access_token_user_id: None,
-                provider: None,
+                    provider: None,
                 },
             )
             .await
@@ -3760,7 +3839,7 @@ mod tests {
                     relay_balance_provider: Some(provider.into()),
                     relay_balance_access_token: None,
                     relay_balance_access_token_user_id: None,
-                provider: None,
+                    provider: None,
                 },
             )
             .await
@@ -3897,8 +3976,6 @@ mod tests {
             .expect("model row");
         assert!(parked.cooldown_until.is_some());
     }
-
-
 }
 
 #[cfg(test)]
@@ -4437,13 +4514,10 @@ mod proxy_setting_tests {
         // Clearing the field turns the account back to the app-wide proxy.
         let mut cleared = base_update;
         cleared["config_json"] = json!(r#"{"keep":"yes"}"#);
-        let cleared = RouteCredentialService::update(
-            &pool,
-            row.id,
-            serde_json::from_value(cleared).unwrap(),
-        )
-        .await
-        .unwrap();
+        let cleared =
+            RouteCredentialService::update(&pool, row.id, serde_json::from_value(cleared).unwrap())
+                .await
+                .unwrap();
         let config: Value = serde_json::from_str(&cleared.config_json).unwrap();
         assert!(config.get("proxy_url").is_none());
     }

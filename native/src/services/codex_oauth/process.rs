@@ -214,12 +214,16 @@ fn plugin_proxy_is_scoped_to_the_oauth_child() {
     settings.proxy_enabled = true;
     settings.proxy_url = Some("http://127.0.0.1:9123".into());
     crate::services::proxy_service::apply(&settings);
-    let command = isolated_command(Path::new("codex"),Path::new("test-home"));
-    let proxy = command.as_std().get_envs().find(|(key,_)| *key == "HTTPS_PROXY").and_then(|(_,value)| value);
+    let command = isolated_command(Path::new("codex"), Path::new("test-home"));
+    let proxy = command
+        .as_std()
+        .get_envs()
+        .find(|(key, _)| *key == "HTTPS_PROXY")
+        .and_then(|(_, value)| value);
     let proxy = proxy.map(|v| v.to_string_lossy().into_owned());
     crate::services::proxy_service::clear_proxy_env();
-    assert_eq!(proxy.as_deref(),Some("http://127.0.0.1:9123"));
-    assert_eq!(std::env::var_os("HTTPS_PROXY"),before);
+    assert_eq!(proxy.as_deref(), Some("http://127.0.0.1:9123"));
+    assert_eq!(std::env::var_os("HTTPS_PROXY"), before);
 }
 
 fn isolated_command(executable: &Path, home: &Path) -> Command {
@@ -254,7 +258,14 @@ fn isolated_command(executable: &Path, home: &Path) -> Command {
         command.env_remove(key);
     }
     if let Some(proxy) = crate::services::proxy_service::configured_proxy() {
-        for key in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"] {
+        for key in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ] {
             command.env(key, &proxy);
         }
     }

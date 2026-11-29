@@ -1,16 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { AlertTriangle, ArrowLeft, ArrowRightLeft, FlaskConical, HelpCircle, Network, RefreshCw, Server } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
+import { AlertTriangle, ArrowLeft, ArrowRightLeft, FlaskConical, HelpCircle, Network, Pause, Play, RefreshCw, Server } from "lucide-react";
 import { AgentLogo } from "../components/brand/AgentLogo";
 import { AiSwitchLogo } from "../components/brand/AiSwitchLogo";
 import { TrafficDialog } from "../components/traffic/TrafficDialog";
 import {
-  getRouteProxyPoolMemberIds, getRouteProxyStatus, listConfigWriteClients,
+  getRouteProxyPoolMemberIds, getRouteProxyStatus, getTrafficReplayEvents, listConfigWriteClients,
   listPlatformCapabilities, listRouteProxyAccountSummaries,
 } from "../lib/api/client";
 import { agentClientInfo } from "../lib/agentClients";
 import { useI18n } from "../lib/i18n";
+import type { ActiveProxyAttemptEvent, RecordedCharge, RouteProxyAccountBalance, TrafficReplayEvent } from "../lib/api/types";
 import { buildTrafficModel, type TrafficCatalog, type TrafficClient } from "../lib/trafficState";
+import { buildTrafficReplayCatalog, buildTrafficReplaySchedule, getRecordedCharge, loadTrafficReplayEvents, toReplayAttempt, type TrafficReplaySpeed } from "../lib/trafficReplay";
 import { buildTrafficViewport, trafficRowLimit, type TrafficSelection } from "../lib/trafficLayout";
 import { useTrafficActivity } from "../lib/useTrafficActivity";
 import { useTrafficGeometry } from "../lib/useTrafficGeometry";
@@ -52,6 +54,43 @@ async function loadTrafficCatalog(): Promise<TrafficCatalog & { warnings: string
   return { clients: [...clients.values()], accounts: [...accounts.values()], account_summaries: summaries, warnings };
 }
 
+function TrafficAccountBalanceBadge({ balance }: { balance?: RouteProxyAccountBalance | null }) {
+  const { t } = useI18n();
+  if (!balance) return null;
+  let amount: string;
+  if (balance.unlimited) {
+    amount = t("traffic.unlimitedBalance");
+  } else {
+    if (typeof balance.remaining !== "number" || !Number.isFinite(balance.remaining)) return null;
+    const value = Math.abs(balance.remaining) >= 1000 ? balance.remaining.toFixed(0) : balance.remaining.toFixed(2);
+    const unit = balance.unit?.trim() || "USD";
+    amount = unit === "USD" ? `$${value}` : `${value} ${unit}`;
+  }
+  const label = balance.unlimited ? t("traffic.unlimitedBalance") : t("traffic.balance", { amount });
+  return <span className="traffic-account-balance" data-testid="traffic-account-balance" title={label}>
+    {label}
+  </span>;
+}
+
+function localDateTimeInput(date: Date): string {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+function formatRecordedCharge(charge: RecordedCharge): string {
+  const currency = charge.currency === "usd" ? "USD" : "CNY";
+  return new Intl.NumberFormat(undefined, {
+    style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 6,
+  }).format(charge.amount_micros / 1_000_000);
+}
+
+function isValidRecordedCharge(charge: RecordedCharge | null | undefined): charge is RecordedCharge {
+  return Boolean(charge && (charge.currency === "usd" || charge.currency === "cny")
+    && Number.isSafeInteger(charge.amount_micros) && charge.amount_micros > 0);
+}
+
+type TrafficMode = "live" | "replay";
+type ChargeAnimation = { key: string; account_id: string; account_name: string; platform: string; charge: RecordedCharge };
+
 function FlowPath({ d, color, delay = 0, pair, muted }: {
   d: string; color: string; delay?: number; pair?: string; muted: boolean;
 }) {
@@ -72,31 +111,162 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
     refetchInterval: 5000, refetchIntervalInBackground: false,
   });
   const activity = useTrafficActivity();
+  const [mode, setMode] = useState<TrafficMode>("live");
   const [simulationFrame, setSimulationFrame] = useState<number | null>(null);
   const [selection, setSelection] = useState<TrafficSelection>(null);
   const [dialog, setDialog] = useState<"clients" | "accounts" | "help" | "error" | null>(null);
   const helpRef = useRef<HTMLButtonElement>(null);
   const [boardHeight, setBoardHeight] = useState(0);
-  const simulating = simulationFrame !== null;
+  const now = Date.now();
+  const [replaySince, setReplaySince] = useState(() => localDateTimeInput(new Date(now - 60 * 60 * 1000)));
+  const [replayUntil, setReplayUntil] = useState(() => localDateTimeInput(new Date(now)));
+  const [replayEvents, setReplayEvents] = useState<TrafficReplayEvent[] | null>(null);
+  const [replayLoading, setReplayLoading] = useState(false);
+  const [replayProgress, setReplayProgress] = useState(0);
+  const [replayError, setReplayError] = useState<string | null>(null);
+  const [replaySpeed, setReplaySpeed] = useState<TrafficReplaySpeed>(1);
+  const [replayIndex, setReplayIndex] = useState(-1);
+  const [replayPlaying, setReplayPlaying] = useState(false);
+  const replayGeneration = useRef(0);
+  const seenLiveChargeKeys = useRef(new Set<string>());
+  const chargeTimers = useRef(new Map<string, number>());
+  const [chargeAnimations, setChargeAnimations] = useState<ChargeAnimation[]>([]);
+  const simulating = simulationFrame !== null && mode === "live";
+  const replayCatalog = useMemo(() => buildTrafficReplayCatalog(replayEvents ?? []), [replayEvents]);
+  const replaySchedule = useMemo(() => buildTrafficReplaySchedule(replayEvents ?? [], replaySpeed), [replayEvents, replaySpeed]);
+  const replayRangeValid = Number.isFinite(new Date(replaySince).getTime())
+    && Number.isFinite(new Date(replayUntil).getTime())
+    && new Date(replaySince).getTime() < new Date(replayUntil).getTime();
+  const cancelReplayLoad = () => {
+    replayGeneration.current += 1;
+    setReplayLoading(false);
+  };
+  const loadReplay = async () => {
+    if (!replayRangeValid) {
+      setReplayError(t("traffic.replayInvalidRange"));
+      return;
+    }
+    const generation = ++replayGeneration.current;
+    const since = new Date(replaySince).toISOString();
+    const until = new Date(replayUntil).toISOString();
+    setReplayLoading(true);
+    setReplayProgress(0);
+    setReplayError(null);
+    setReplayEvents(null);
+    setReplayIndex(-1);
+    setReplayPlaying(false);
+    try {
+      const result = await loadTrafficReplayEvents(getTrafficReplayEvents, since, until,
+        (count) => { if (generation === replayGeneration.current) setReplayProgress(count); },
+        () => generation !== replayGeneration.current);
+      if (generation === replayGeneration.current && result.status === "complete") setReplayEvents(result.events);
+    } catch (reason) {
+      if (generation === replayGeneration.current) setReplayError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      if (generation === replayGeneration.current) setReplayLoading(false);
+    }
+  };
+  const changeReplayRange = (setter: (value: string) => void) => (event: ChangeEvent<HTMLInputElement>) => {
+    cancelReplayLoad();
+    setter(event.currentTarget.value);
+    setReplayEvents(null);
+    setReplayIndex(-1);
+    setReplayPlaying(false);
+    setReplayError(null);
+  };
+  const enterLiveMode = () => {
+    cancelReplayLoad();
+    setReplayPlaying(false);
+    setReplayError(null);
+    setMode("live");
+    setSelection(null);
+  };
+  const enterReplayMode = () => {
+    setSimulationFrame(null);
+    setReplayPlaying(false);
+    setMode("replay");
+    setSelection(null);
+  };
+  const playReplay = () => {
+    if (!replayEvents?.length) return;
+    if (replayIndex >= replaySchedule.length - 1) setReplayIndex(-1);
+    setReplayPlaying(true);
+  };
+
   useEffect(() => {
     if (!simulating) return;
     const interval = window.setInterval(() => {
-      if (document.visibilityState !== "hidden") {
-        setSimulationFrame((frame) => frame === null ? null : frame + 1);
-      }
+      if (document.visibilityState !== "hidden") setSimulationFrame((frame) => frame === null ? null : frame + 1);
     }, 1800);
     return () => window.clearInterval(interval);
   }, [simulating]);
-  const simulation = useMemo(() => simulationFrame === null ? null : buildTrafficSimulation(
+
+  useEffect(() => {
+    if (!replayPlaying || mode !== "replay") return;
+    if (replayIndex < 0) { setReplayIndex(0); return; }
+    if (replayIndex >= replaySchedule.length - 1) { setReplayPlaying(false); return; }
+    const timer = window.setTimeout(() => setReplayIndex((index) => index + 1), replaySchedule[replayIndex + 1]?.delay_ms ?? 0);
+    return () => window.clearTimeout(timer);
+  }, [mode, replayIndex, replayPlaying, replaySchedule]);
+
+  useEffect(() => {
+    for (const row of activity.recentFinishes) {
+      const { event } = row;
+      const key = `${event.epoch}:${event.sequence}`;
+      if (seenLiveChargeKeys.current.has(key)) continue;
+      seenLiveChargeKeys.current.add(key);
+      if (seenLiveChargeKeys.current.size > 256) {
+        const oldest = seenLiveChargeKeys.current.values().next().value;
+        if (oldest) seenLiveChargeKeys.current.delete(oldest);
+      }
+      const charge = event.charge;
+      if (mode !== "live" || simulating || !isValidRecordedCharge(charge)) continue;
+      const animation = {
+        key, account_id: event.attempt.credential_id, account_name: event.attempt.credential_name,
+        platform: event.attempt.platform, charge,
+      };
+      setChargeAnimations((current) => [...current.filter((item) => item.key !== animation.key), animation]);
+      const previousTimer = chargeTimers.current.get(key);
+      if (previousTimer !== undefined) window.clearTimeout(previousTimer);
+      chargeTimers.current.set(key, window.setTimeout(() => {
+        setChargeAnimations((current) => current.filter((item) => item.key !== key));
+        chargeTimers.current.delete(key);
+      }, 1700));
+    }
+  }, [activity.recentFinishes, mode, simulating]);
+  useEffect(() => () => {
+    for (const timer of chargeTimers.current.values()) window.clearTimeout(timer);
+    chargeTimers.current.clear();
+    replayGeneration.current += 1;
+  }, []);
+
+  const simulation = useMemo(() => simulationFrame === null || mode !== "live" ? null : buildTrafficSimulation(
     catalog.data, simulationFrame, (number) => t("traffic.demoAccount", { number }),
-  ), [catalog.data, simulationFrame, t]);
-  const confirmed = simulating || (activity.snapshot !== null && !activity.error);
-  const model = useMemo(() => buildTrafficModel(
-    simulation?.catalog ?? catalog.data ?? { clients: [], accounts: [] },
-    simulation?.active ?? activity.snapshot?.active ?? [],
-  ), [catalog.data, activity.snapshot, simulation]);
+  ), [catalog.data, simulationFrame, mode, t]);
+  const currentReplayEvent = replayIndex >= 0 ? replaySchedule[replayIndex]?.event ?? null : null;
+  const activeAttempts = useMemo(() => mode === "replay"
+    ? (currentReplayEvent ? [toReplayAttempt(currentReplayEvent)] : [])
+    : simulation?.active ?? activity.snapshot?.active ?? [],
+  [mode, currentReplayEvent, simulation, activity.snapshot]);
+  const confirmed = mode === "replay" ? replayEvents !== null : simulating || (activity.snapshot !== null && !activity.error);
+  const modelCatalog = mode === "live"
+    ? simulation?.catalog ?? catalog.data ?? { clients: [], accounts: [] }
+    : replayCatalog;
+  const chargeCatalog = useMemo(() => {
+    if (mode !== "live" || chargeAnimations.length === 0) return modelCatalog;
+    const accounts = new Map(modelCatalog.accounts.map((account) => [account.id, account]));
+    for (const row of chargeAnimations) {
+      if (!accounts.has(row.account_id)) accounts.set(row.account_id, {
+        id: row.account_id, platform: row.platform, display_name: row.account_name || row.account_id,
+        route_priority: 0, kind: "api", status: "ok", max_concurrency: 0, active_request_count: 0,
+      });
+    }
+    return { ...modelCatalog, accounts: [...accounts.values()] };
+  }, [modelCatalog, chargeAnimations, mode]);
+  const model = useMemo(() => buildTrafficModel(chargeCatalog, activeAttempts),
+    [chargeCatalog, activeAttempts]);
   const ready = Boolean(status.data?.running && status.data.route_access_enabled !== false);
-  const animated = simulating || (confirmed && ready);
+  const animated = mode === "replay" ? replayIndex >= 0 : simulating || (confirmed && ready);
   const selected = selection && (selection.kind === "client"
     ? model.clients.some((row) => row.client_key === selection.key)
     : model.all_accounts.some((row) => row.id === selection.key)) ? selection : null;
@@ -106,7 +276,7 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
   }, selected), [model, boardHeight, selected]);
   const geometry = useTrafficGeometry(view.clients.map((row) => row.client_key), view.accounts.map((row) => row.id));
   useEffect(() => { if (geometry.measured) setBoardHeight(geometry.height); }, [geometry.height, geometry.measured]);
-  const error = [activity.error, catalog.error?.message, status.error?.message, ...(catalog.data?.warnings ?? [])]
+  const error = [activity.error, catalog.error?.message, status.error?.message, replayError, ...(catalog.data?.warnings ?? [])]
     .filter(Boolean).join(" · ");
   const refresh = () => { void catalog.refetch(); void status.refetch(); activity.refresh(); };
   const choose = (kind: "client" | "account", key: string) => {
@@ -127,29 +297,54 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
   const dialogTitle = dialog === "clients" ? t("traffic.clients") : dialog === "accounts" ? t("traffic.pool")
     : dialog === "error" ? t("traffic.errorDetails") : t("traffic.help");
 
-  return <section className="traffic-screen" aria-label={t("traffic.title")} data-traffic-mode={simulating ? "simulation" : "live"}
+  return <section className={`traffic-screen ${mode === "replay" ? "traffic-screen-replay" : ""}`} aria-label={t("traffic.title")} data-traffic-mode={mode === "replay" ? "replay" : simulating ? "simulation" : "live"}
     onKeyDown={(event) => { if (event.key === "Escape" && selected) { event.stopPropagation(); setSelection(null); } }}>
     <header className="traffic-heading">
-      <div className="traffic-heading-copy"><Network size={17} aria-hidden="true" /><h1>{t("traffic.title")}</h1>
+      <div className="traffic-heading-copy"><Network size={17} aria-hidden="true" /><h1>{t(mode === "replay" ? "traffic.replayMode" : "traffic.title")}</h1>
         {simulating && <span className="traffic-simulation-notice" role="status" title={t("traffic.simulationHint")}>
           <strong>{t("traffic.simulationMode")}</strong><span className="sr-only">{t("traffic.simulationHint")}</span>
         </span>}
       </div>
       <div className="traffic-toolbar">
         {onBack && <button type="button" onClick={onBack} aria-label={t("traffic.accounts")} title={t("traffic.accounts")}><ArrowLeft size={15} /><span className="traffic-button-label">{t("traffic.accounts")}</span></button>}
-        <button type="button" aria-pressed={simulating} className={simulating ? "traffic-simulation-active" : undefined}
+        <button type="button" aria-pressed={mode === "live"} onClick={enterLiveMode}>{t("traffic.liveMode")}</button>
+        <button type="button" aria-pressed={mode === "replay"} onClick={enterReplayMode}>{t("traffic.replayMode")}</button>
+        {mode === "live" && <button type="button" aria-pressed={simulating} className={simulating ? "traffic-simulation-active" : undefined}
           onClick={() => { setSimulationFrame((frame) => frame === null ? 0 : null); setSelection(null); }} title={t("traffic.simulationHint")}>
           <FlaskConical size={14} />{t(simulating ? "traffic.stopSimulation" : "traffic.simulate")}
-        </button>
-        <button type="button" onClick={refresh} aria-label={t("traffic.refresh")} title={t("traffic.refresh")} className="traffic-icon-button">
+        </button>}
+        {mode === "live" && <button type="button" onClick={refresh} aria-label={t("traffic.refresh")} title={t("traffic.refresh")} className="traffic-icon-button">
           <RefreshCw size={15} className={catalog.isFetching ? "traffic-refreshing" : undefined} />
-        </button>
+        </button>}
         <button ref={helpRef} type="button" onClick={() => setDialog("help")} aria-label={t("traffic.help")} title={t("traffic.help")} className="traffic-icon-button"><HelpCircle size={15} /></button>
         {error && <button type="button" onClick={() => setDialog("error")} className="traffic-error" role="alert" aria-label={t("traffic.viewError")} title={error}>
           <AlertTriangle size={15} /><span className="sr-only">{error}</span>
         </button>}
       </div>
     </header>
+
+    {mode === "replay" && <div className="traffic-replay-controls" aria-label={t("traffic.replayControls")}>
+      <label>{t("traffic.replayStart")}<input type="datetime-local" aria-label={t("traffic.replayStart")} value={replaySince} onChange={changeReplayRange(setReplaySince)} /></label>
+      <label>{t("traffic.replayEnd")}<input type="datetime-local" aria-label={t("traffic.replayEnd")} value={replayUntil} onChange={changeReplayRange(setReplayUntil)} /></label>
+      {replayLoading
+        ? <button type="button" onClick={cancelReplayLoad}>{t("traffic.cancelLoad")}</button>
+        : <button type="button" onClick={() => void loadReplay()} disabled={!replayRangeValid}>{t("traffic.loadHistory")}</button>}
+      <button type="button" aria-label={replayPlaying ? t("traffic.pause") : t("traffic.play")} onClick={replayPlaying ? () => setReplayPlaying(false) : playReplay}
+        disabled={replayLoading || !replayEvents?.length}>{replayPlaying ? <Pause size={13} /> : <Play size={13} />}{t(replayPlaying ? "traffic.pause" : "traffic.play")}</button>
+      <input className="traffic-replay-seek" type="range" aria-label={t("traffic.replayPosition")} min={0} max={Math.max(0, replaySchedule.length - 1)} value={Math.max(0, replayIndex)}
+        disabled={!replayEvents?.length} onChange={(event) => { setReplayPlaying(false); setReplayIndex(Number(event.currentTarget.value)); }} />
+      <select aria-label={t("traffic.replaySpeed")} value={replaySpeed} onChange={(event) => setReplaySpeed(Number(event.currentTarget.value) as TrafficReplaySpeed)}>
+        {[0.5, 1, 2, 4].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
+      </select>
+      <span className="traffic-replay-status" role="status">
+        {replayLoading ? t("traffic.replayLoading", { count: replayProgress })
+          : replayError ? replayError
+            : !replayRangeValid ? t("traffic.replayInvalidRange")
+              : replayEvents === null ? t("traffic.replayChooseRange")
+              : replayEvents.length === 0 ? t("traffic.replayEmpty")
+                : `${Math.max(0, replayIndex + 1)} / ${replayEvents.length}${currentReplayEvent ? ` · ${new Date(currentReplayEvent.created_at).toLocaleString()}` : ""}`}
+      </span>
+    </div>}
 
     <div className="traffic-network" ref={geometry.boardRef}>
       <svg className="traffic-links" viewBox={`0 0 ${geometry.width} ${geometry.height}`} aria-hidden="true">
@@ -186,7 +381,7 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
         <span className="traffic-center-title">{t("traffic.gateway")}</span>
         <div className={`traffic-hub ${animated && model.total_attempts > 0 ? "traffic-hub-active" : ""}`} ref={geometry.hubRef}>
           <AiSwitchLogo className="traffic-hub-logo" /><h2>AI Switch</h2>
-          <div className="traffic-hub-count"><ArrowRightLeft size={12} />{confirmed ? model.total_attempts : "—"}<small>{t(simulating ? "traffic.simulationMode" : "traffic.inFlight")}</small></div>
+          <div className="traffic-hub-count"><ArrowRightLeft size={12} />{confirmed ? model.total_attempts : "—"}<small>{t(mode === "replay" ? "traffic.replayEvent" : simulating ? "traffic.simulationMode" : "traffic.inFlight")}</small></div>
           <div className={`traffic-hub-status ${ready ? "traffic-online" : "traffic-offline"}`}><i />{status.isPending ? t("traffic.syncing") : ready ? t("traffic.online") : t("traffic.stopped")}</div>
         </div>
         <div className="traffic-selection-note">{selected ? <><span>{t("traffic.selectionHint", { name: selectionName ?? selected.key })}</span><button type="button" onClick={() => setSelection(null)}>{t("traffic.clearSelection")}</button></> : t("traffic.nodeHint")}</div>
@@ -207,7 +402,14 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
               aria-pressed={selected?.kind === "account" && selected.key === account.id} onClick={() => choose("account", account.id)}
               title={`${account.display_name} · P${account.route_priority} · ${confirmed ? t("traffic.concurrency", { count: account.active_count }) : t("traffic.syncing")} · ${account.max_concurrency > 0 ? account.max_concurrency : "∞"}`}>
               <i className="traffic-port" /><Server size={16} className="traffic-account-icon" />
-              <strong className="traffic-node-name">{account.display_name}</strong>
+              <span className="traffic-account-details"><strong className="traffic-node-name">{account.display_name}</strong>
+                {!simulating && account.active_models.length > 0 && <span className="traffic-account-models">{account.active_models.map(({ model: modelName, count }) => <small key={modelName ?? "unknown"} data-testid="traffic-account-model" title={modelName ?? t("traffic.unknownModel")}>
+                  {modelName ?? t("traffic.unknownModel")}{count > 1 ? ` ×${count}` : ""}
+                </small>)}</span>}
+              </span>
+              {mode !== "replay" && <TrafficAccountBalanceBadge balance={account.balance} />}
+              {mode === "live" && chargeAnimations.filter((row) => row.account_id === account.id).map((row, index) => <span key={row.key} className="traffic-charge-animation" data-testid="traffic-charge-animation" style={{ top: `${-9 - index * 15}px` }}>−{formatRecordedCharge(row.charge)}</span>)}
+              {mode === "replay" && currentReplayEvent && toReplayAttempt(currentReplayEvent).credential_id === account.id && getRecordedCharge(currentReplayEvent) && <span key={`replay:${currentReplayEvent.id}:${replayIndex}`} className="traffic-charge-animation" data-testid="traffic-charge-animation">−{formatRecordedCharge(getRecordedCharge(currentReplayEvent)!)}</span>}
               <span className="traffic-account-count"><strong>{confirmed ? account.active_count : "—"}</strong><small>{account.max_concurrency > 0 ? `/ ${account.max_concurrency}` : ""}</small></span>
               {edges.length > 0 && <span className="traffic-account-clients">{edges.map((edge) => <i key={edge.client_key} style={{ background: agentClientInfo(edge.client_key).color }} title={`${agentClientInfo(edge.client_key).label} × ${edge.count}`} />)}</span>}
             </button>;
@@ -221,7 +423,7 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
 
     <footer className="traffic-network-footer"><div className="traffic-legend">
       <span><i className="traffic-legend-static" />{t("traffic.legendStatic")}</span>
-      <span><i className="traffic-legend-active" />{t(simulating ? "traffic.simulatedLegend" : "traffic.legendActive")}</span>
+      <span><i className="traffic-legend-active" />{t(mode === "replay" ? "traffic.replayLegend" : simulating ? "traffic.simulatedLegend" : "traffic.legendActive")}</span>
     </div><span className="traffic-account-totals">{t("traffic.accountTotals", { shown: view.accounts.length, total: model.all_accounts.length })}</span></footer>
 
     {dialog && <TrafficDialog title={dialogTitle} onClose={() => setDialog(null)} returnFocusRef={helpRef}>
@@ -231,7 +433,7 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
             {dialog === "clients" ? model.clients.map((client) => <button key={client.client_key} type="button" aria-label={clientName(client.client_key, client.display_name)} onClick={() => reveal("client", client.client_key)}>
               <AgentLogo clientKey={client.client_key} className="traffic-client-logo" /><strong>{clientName(client.client_key, client.display_name)}</strong><span>{confirmed ? client.active_count : "—"}</span>
             </button>) : model.all_accounts.map((account) => <button key={account.id} type="button" aria-label={account.display_name} onClick={() => reveal("account", account.id)}>
-              <Server size={16} /><strong>{account.display_name}</strong><small>P{account.route_priority}</small><span>{confirmed ? account.active_count : "—"}{account.max_concurrency > 0 ? ` / ${account.max_concurrency}` : ""}</span>
+              <Server size={16} /><strong>{account.display_name}</strong><TrafficAccountBalanceBadge balance={account.balance} /><small>P{account.route_priority}</small><span>{confirmed ? account.active_count : "—"}{account.max_concurrency > 0 ? ` / ${account.max_concurrency}` : ""}</span>
             </button>)}
           </div></>}
     </TrafficDialog>}

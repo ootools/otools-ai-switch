@@ -1,9 +1,9 @@
 use crate::database::repositories::route_credential_model_repository::RouteCredentialModelRepository;
 use crate::error::AppError;
 use crate::models::route_credential::{
-    RecoveryCandidate, ReorderRouteCredentialInput, RouteCredential,
-    RouteCredentialFilterOption, RouteCredentialPage, RouteCredentialPageRequest,
-    RouteCredentialPoolScope, RouteProxyAccountSummary, UpdateRouteCredentialInput,
+    RecoveryCandidate, ReorderRouteCredentialInput, RouteCredential, RouteCredentialFilterOption,
+    RouteCredentialPage, RouteCredentialPageRequest, RouteCredentialPoolScope,
+    RouteProxyAccountBalance, RouteProxyAccountSummary, UpdateRouteCredentialInput,
     DEFAULT_ROUTE_CREDENTIAL_ERROR_STATUS_ENABLED, DEFAULT_ROUTE_CREDENTIAL_MAX_CONCURRENCY,
     DEFAULT_ROUTE_CREDENTIAL_PRIORITY,
 };
@@ -42,6 +42,47 @@ pub struct ExternalSourceMatch {
     pub platform: String,
     pub kind: String,
     pub display_name: String,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct RouteProxyAccountSummaryRow {
+    id: String,
+    platform: String,
+    display_name: String,
+    route_priority: i64,
+    kind: String,
+    status: String,
+    max_concurrency: i64,
+    active_request_count: i64,
+    config_json: String,
+}
+
+fn relay_balance_from_config(config_json: &str) -> Option<RouteProxyAccountBalance> {
+    let config: Value = serde_json::from_str(config_json).ok()?;
+    let snapshot = config.get("relay_balance_snapshot")?;
+    let unlimited = snapshot
+        .get("unlimited")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let remaining = snapshot
+        .get("remaining")
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite());
+    if !unlimited && remaining.is_none() {
+        return None;
+    }
+    let unit = snapshot
+        .get("unit")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|unit| !unit.is_empty())
+        .unwrap_or("USD")
+        .to_string();
+    Some(RouteProxyAccountBalance {
+        remaining,
+        unit,
+        unlimited,
+    })
 }
 
 pub struct RouteCredentialRepository;
@@ -191,13 +232,38 @@ fn push_capability_predicate(builder: &mut QueryBuilder<Sqlite>, capability: Opt
     builder.push("))");
 }
 
-fn push_source_predicate(builder: &mut QueryBuilder<Sqlite>, kind: Option<&str>, provider: Option<&str>) {
+fn push_source_predicate(
+    builder: &mut QueryBuilder<Sqlite>,
+    kind: Option<&str>,
+    provider: Option<&str>,
+) {
     if let Some(kind) = kind.map(str::trim).filter(|value| !value.is_empty()) {
-        builder.push(" AND rc.kind = ").push_bind(kind.to_ascii_lowercase());
+        builder
+            .push(" AND rc.kind = ")
+            .push_bind(kind.to_ascii_lowercase());
     }
     if let Some(provider) = provider.map(str::trim).filter(|value| !value.is_empty()) {
-        builder.push(" AND rc.provider = ").push_bind(provider.to_ascii_lowercase());
+        builder
+            .push(" AND rc.provider = ")
+            .push_bind(provider.to_ascii_lowercase());
     }
+}
+
+/// Search account identity and supplier metadata without inspecting credential secrets.
+fn push_keyword_predicate(builder: &mut QueryBuilder<Sqlite>, keyword: Option<&str>) {
+    let Some(keyword) = keyword.map(str::trim).filter(|value| !value.is_empty()) else {
+        return;
+    };
+    let needle = keyword.to_lowercase();
+    builder.push(" AND (instr(lower(COALESCE(rc.display_name, '')), ");
+    builder.push_bind(needle.clone());
+    builder.push(") > 0 OR instr(lower(COALESCE(rc.email, '')), ");
+    builder.push_bind(needle.clone());
+    builder.push(") > 0 OR instr(lower(COALESCE(rc.provider, '')), ");
+    builder.push_bind(needle.clone());
+    builder.push(") > 0 OR EXISTS (SELECT 1 FROM batches search_batch WHERE search_batch.id = rc.batch_id AND instr(lower(search_batch.name), ");
+    builder.push_bind(needle);
+    builder.push(") > 0))");
 }
 
 fn push_pool_scope_predicate(
@@ -262,7 +328,12 @@ async fn boundary_id(
     push_pool_scope_predicate(&mut query, request.pool_scope, request.group_id.as_deref());
     push_filter_predicate(&mut query, &request.filters);
     push_capability_predicate(&mut query, request.capability.as_deref());
-    push_source_predicate(&mut query, request.kind.as_deref(), request.provider.as_deref());
+    push_source_predicate(
+        &mut query,
+        request.kind.as_deref(),
+        request.provider.as_deref(),
+    );
+    push_keyword_predicate(&mut query, request.keyword.as_deref());
     query
         .push(" ORDER BY rc.sort_order ASC, rc.created_at DESC LIMIT 1 OFFSET ")
         .push_bind(offset);
@@ -598,10 +669,12 @@ async fn create_with_connection(
 }
 
 impl RouteCredentialRepository {
-    pub async fn list_summaries(pool: &SqlitePool) -> Result<Vec<RouteProxyAccountSummary>, AppError> {
-        sqlx::query_as::<_, RouteProxyAccountSummary>(
+    pub async fn list_summaries(
+        pool: &SqlitePool,
+    ) -> Result<Vec<RouteProxyAccountSummary>, AppError> {
+        let rows = sqlx::query_as::<_, RouteProxyAccountSummaryRow>(
             "SELECT id, platform, display_name, route_priority, kind, status,
-                    max_concurrency, 0 AS active_request_count
+                    max_concurrency, 0 AS active_request_count, config_json
              FROM route_credentials WHERE platform = ?
              ORDER BY route_priority, display_name, id",
         )
@@ -613,7 +686,21 @@ impl RouteCredentialRepository {
             message: "Could not load account summaries".to_string(),
             details: Some(error.to_string()),
             recoverable: true,
-        })
+        })?;
+        Ok(rows
+            .into_iter()
+            .map(|row| RouteProxyAccountSummary {
+                balance: relay_balance_from_config(&row.config_json),
+                id: row.id,
+                platform: row.platform,
+                display_name: row.display_name,
+                route_priority: row.route_priority,
+                kind: row.kind,
+                status: row.status,
+                max_concurrency: row.max_concurrency,
+                active_request_count: row.active_request_count,
+            })
+            .collect())
     }
 
     pub async fn create(
@@ -858,7 +945,8 @@ impl RouteCredentialRepository {
         official_identity: Option<(&str, Option<&str>)>,
     ) -> Result<(), AppError> {
         let now = Utc::now().to_rfc3339();
-        let provider = official_identity.map(|(vendor, _)| if vendor == "codex" { "openai" } else { vendor });
+        let provider =
+            official_identity.map(|(vendor, _)| if vendor == "codex" { "openai" } else { vendor });
         let quota = quota_columns_from_config_json(config_json);
         let result = sqlx::query(
             "UPDATE route_credentials
@@ -1237,7 +1325,12 @@ impl RouteCredentialRepository {
         );
         push_filter_predicate(&mut count_query, &request.filters);
         push_capability_predicate(&mut count_query, request.capability.as_deref());
-        push_source_predicate(&mut count_query, request.kind.as_deref(), request.provider.as_deref());
+        push_source_predicate(
+            &mut count_query,
+            request.kind.as_deref(),
+            request.provider.as_deref(),
+        );
+        push_keyword_predicate(&mut count_query, request.keyword.as_deref());
         let total: i64 = count_query
             .build_query_scalar()
             .fetch_one(pool)
@@ -1268,7 +1361,12 @@ impl RouteCredentialRepository {
         );
         push_filter_predicate(&mut item_query, &request.filters);
         push_capability_predicate(&mut item_query, request.capability.as_deref());
-        push_source_predicate(&mut item_query, request.kind.as_deref(), request.provider.as_deref());
+        push_source_predicate(
+            &mut item_query,
+            request.kind.as_deref(),
+            request.provider.as_deref(),
+        );
+        push_keyword_predicate(&mut item_query, request.keyword.as_deref());
         item_query
             .push(" GROUP BY rc.id ORDER BY rc.sort_order ASC, rc.created_at DESC LIMIT ")
             .push_bind(page_size)
@@ -1368,15 +1466,35 @@ impl RouteCredentialRepository {
             )
         })?;
         let all_ids: Vec<String> = rows.iter().map(|(id, _, _, _)| id.clone()).collect();
-        let mut filtered_query = QueryBuilder::<Sqlite>::new("SELECT rc.id FROM route_credentials rc WHERE rc.platform = ");
+        let mut filtered_query = QueryBuilder::<Sqlite>::new(
+            "SELECT rc.id FROM route_credentials rc WHERE rc.platform = ",
+        );
         filtered_query.push_bind(&input.platform);
-        push_pool_scope_predicate(&mut filtered_query, input.pool_scope, input.group_id.as_deref());
+        push_pool_scope_predicate(
+            &mut filtered_query,
+            input.pool_scope,
+            input.group_id.as_deref(),
+        );
         push_filter_predicate(&mut filtered_query, &input.filters);
         push_capability_predicate(&mut filtered_query, input.capability.as_deref());
-        push_source_predicate(&mut filtered_query, input.kind.as_deref(), input.provider.as_deref());
+        push_source_predicate(
+            &mut filtered_query,
+            input.kind.as_deref(),
+            input.provider.as_deref(),
+        );
+        push_keyword_predicate(&mut filtered_query, input.keyword.as_deref());
         filtered_query.push(" ORDER BY rc.sort_order ASC, rc.created_at DESC, rc.id ASC");
-        let filtered_ids: Vec<String> = filtered_query.build_query_scalar().fetch_all(&mut *tx).await
-            .map_err(|error| database_error("database.route_credential_reorder_filter", "Could not load filtered account order", error))?;
+        let filtered_ids: Vec<String> = filtered_query
+            .build_query_scalar()
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|error| {
+                database_error(
+                    "database.route_credential_reorder_filter",
+                    "Could not load filtered account order",
+                    error,
+                )
+            })?;
         let Some(moved_index) = filtered_ids
             .iter()
             .position(|id| id == &input.moved_account_id)
@@ -1479,6 +1597,7 @@ impl RouteCredentialRepository {
                 page: moved_position as i64 / page_size + 1,
                 page_size,
                 filters: input.filters,
+                keyword: input.keyword,
                 pool_scope: input.pool_scope,
                 group_id: input.group_id,
                 capability: input.capability,
@@ -1826,12 +1945,26 @@ impl RouteCredentialRepository {
         response_body: Option<&[u8]>,
         scope: FailureScope<'_>,
     ) -> Result<RetryState, AppError> {
-        Self::record_transient_failure_with_status(pool,id,kind,None,message,response_body,scope).await
+        Self::record_transient_failure_with_status(
+            pool,
+            id,
+            kind,
+            None,
+            message,
+            response_body,
+            scope,
+        )
+        .await
     }
 
     pub async fn record_transient_failure_with_status(
-        pool: &SqlitePool, id: &str, kind: &str, status: Option<u16>, message: &str,
-        response_body: Option<&[u8]>, scope: FailureScope<'_>,
+        pool: &SqlitePool,
+        id: &str,
+        kind: &str,
+        status: Option<u16>,
+        message: &str,
+        response_body: Option<&[u8]>,
+        scope: FailureScope<'_>,
     ) -> Result<RetryState, AppError> {
         let mut tx = pool.begin().await.map_err(|err| AppError::Database {
             code: "database.route_credential_retry_tx",
@@ -1859,9 +1992,18 @@ impl RouteCredentialRepository {
                 recoverable: true,
             });
         };
-        let (policy,record)=crate::services::failure_rules::health_plan(&config_json,status,response_body,message);
+        let (policy, record) = crate::services::failure_rules::health_plan(
+            &config_json,
+            status,
+            response_body,
+            message,
+        );
         if !record && crate::models::pipeline::has_explicit_pipeline(&config_json) {
-            return Ok(RetryState {failure_count:current,next_retry_at:None,cooldown_until:None});
+            return Ok(RetryState {
+                failure_count: current,
+                next_retry_at: None,
+                cooldown_until: None,
+            });
         }
         let cooldown_seconds = policy.cooldown_enabled.then_some(policy.cooldown_seconds);
 
@@ -2193,7 +2335,8 @@ impl RouteCredentialRepository {
         message: &str,
         response_body: Option<&[u8]>,
     ) -> Result<(), AppError> {
-        let error_status_enabled = Self::error_status_enabled(pool, id, response_status, message, response_body).await?;
+        let error_status_enabled =
+            Self::error_status_enabled(pool, id, response_status, message, response_body).await?;
         Self::record_semantic_failure_internal(
             pool,
             id,
@@ -2214,10 +2357,30 @@ impl RouteCredentialRepository {
         message: &str,
         response_body: Option<&[u8]>,
     ) -> Result<(), AppError> {
-        let config: Option<String> = sqlx::query_scalar("SELECT config_json FROM route_credentials WHERE id = ?").bind(id).fetch_optional(pool).await
-            .map_err(|e|database_error("database.route_credential_failure_policy_read","Could not read failure policy",e))?;
-        let explicit_v2 = config.as_deref().and_then(|c| serde_json::from_str::<serde_json::Value>(c).ok()).and_then(|c|c.get("pipeline").and_then(|p|p.get("version")).and_then(serde_json::Value::as_u64)).is_some_and(|v|v==2);
-        let enabled = !explicit_v2 || Self::error_status_enabled(pool,id,response_status,message,response_body).await?;
+        let config: Option<String> =
+            sqlx::query_scalar("SELECT config_json FROM route_credentials WHERE id = ?")
+                .bind(id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| {
+                    database_error(
+                        "database.route_credential_failure_policy_read",
+                        "Could not read failure policy",
+                        e,
+                    )
+                })?;
+        let explicit_v2 = config
+            .as_deref()
+            .and_then(|c| serde_json::from_str::<serde_json::Value>(c).ok())
+            .and_then(|c| {
+                c.get("pipeline")
+                    .and_then(|p| p.get("version"))
+                    .and_then(serde_json::Value::as_u64)
+            })
+            .is_some_and(|v| v == 2);
+        let enabled = !explicit_v2
+            || Self::error_status_enabled(pool, id, response_status, message, response_body)
+                .await?;
         Self::record_semantic_failure_internal(
             pool,
             id,
@@ -2303,7 +2466,13 @@ impl RouteCredentialRepository {
     /// Whether this account may be flipped to `error` by a failure streak.
     /// Missing rows return the default so callers keep their existing
     /// not-found handling instead of failing here.
-    async fn error_status_enabled(pool: &SqlitePool, id: &str, status: Option<u16>, message: &str, body: Option<&[u8]>) -> Result<bool, AppError> {
+    async fn error_status_enabled(
+        pool: &SqlitePool,
+        id: &str,
+        status: Option<u16>,
+        message: &str,
+        body: Option<&[u8]>,
+    ) -> Result<bool, AppError> {
         let config_json = sqlx::query_scalar::<_, String>(
             "SELECT config_json FROM route_credentials WHERE id = ?",
         )
@@ -2319,7 +2488,8 @@ impl RouteCredentialRepository {
         })?;
         Ok(config_json
             .map(|config| {
-                crate::services::failure_rules::health_policy(&config,status,body,message).error_status_enabled
+                crate::services::failure_rules::health_policy(&config, status, body, message)
+                    .error_status_enabled
             })
             .unwrap_or(DEFAULT_ROUTE_CREDENTIAL_ERROR_STATUS_ENABLED))
     }
@@ -2640,6 +2810,53 @@ mod tests {
         .unwrap()
     }
 
+    #[tokio::test]
+    async fn summaries_include_saved_relay_balance_without_exposing_account_config() {
+        let pool = crate::database::create_memory_pool().await.unwrap();
+        crate::database::run_migrations(&pool).await.unwrap();
+        let finite = create_api_credential_with_config(
+            &pool,
+            "codex",
+            "Finite balance",
+            r#"{"relay_balance_snapshot":{"remaining":12.34,"unit":"USD","unlimited":false,"provider":"new_api","source_url":"https://panel.example","checked_at":"2026-11-29T00:00:00Z"},"private_setting":"not for summary"}"#,
+        ).await;
+        let unlimited = create_api_credential_with_config(
+            &pool,
+            "codex",
+            "Unlimited balance",
+            r#"{"relay_balance_snapshot":{"remaining":null,"unit":"USD","unlimited":true,"provider":"new_api","source_url":"https://panel.example","checked_at":"2026-11-29T00:00:00Z"}}"#,
+        ).await;
+        let empty = create_api_credential(&pool, "codex", "No balance").await;
+        let invalid = create_api_credential_with_config(
+            &pool,
+            "codex",
+            "Invalid balance",
+            r#"{"relay_balance_snapshot":{"remaining":"12.34","unit":"USD","unlimited":false}}"#,
+        )
+        .await;
+
+        let summaries = RouteCredentialRepository::list_summaries(&pool)
+            .await
+            .unwrap();
+        let serialized = serde_json::to_value(&summaries).unwrap();
+        let rows = serialized.as_array().unwrap();
+        let find = |id: &str| rows.iter().find(|row| row["id"] == id).unwrap();
+        assert_eq!(
+            find(&finite.id)["balance"],
+            serde_json::json!({ "remaining": 12.34, "unit": "USD", "unlimited": false }),
+        );
+        assert_eq!(
+            find(&unlimited.id)["balance"],
+            serde_json::json!({ "remaining": null, "unit": "USD", "unlimited": true }),
+        );
+        assert!(find(&empty.id).get("balance").is_none());
+        assert!(find(&invalid.id).get("balance").is_none());
+        assert!(rows.iter().all(|row| row.get("config_json").is_none()));
+        assert!(rows
+            .iter()
+            .all(|row| row.get("secret_payload_json").is_none()));
+        assert!(rows.iter().all(|row| row.get("private_setting").is_none()));
+    }
     fn page_request(
         platform: &str,
         page: i64,
@@ -2650,6 +2867,7 @@ mod tests {
             page,
             page_size: 20,
             filters: Vec::new(),
+            keyword: None,
             pool_scope,
             group_id: None,
             capability: None,
@@ -2662,16 +2880,56 @@ mod tests {
     async fn provider_survives_creation_get_lists_and_serialization() {
         let pool = crate::database::create_memory_pool().await.unwrap();
         crate::database::run_migrations(&pool).await.unwrap();
-        let created = create_api_credential_with_config(&pool, "codex", "Router", r#"{"base_url":"https://openrouter.ai/api/v1","interface_format":"openai"}"#).await;
-        assert_eq!(serde_json::to_value(&created).unwrap()["provider"], "openrouter");
-        let fetched = RouteCredentialRepository::get(&pool, &created.id).await.unwrap();
-        assert_eq!(serde_json::to_value(&fetched).unwrap()["provider"], "openrouter");
-        let page = RouteCredentialRepository::page(&pool, page_request("codex", 1, RouteCredentialPoolScope::OutOfPool)).await.unwrap();
-        assert_eq!(serde_json::to_value(&page.items[0]).unwrap()["provider"], "openrouter");
-        let listed = RouteCredentialRepository::list_by_platform(&pool, "codex").await.unwrap();
-        assert_eq!(serde_json::to_value(&listed[0]).unwrap()["provider"], "openrouter");
-        let selected = RouteCredentialRepository::list_by_ids(&pool, &[created.id.clone()], &RouteCredentialSelectionContext { platform: "codex".to_string(), group_id: None, pool_scope: RouteCredentialPoolScope::OutOfPool }).await.unwrap();
-        assert_eq!(serde_json::to_value(&selected[0]).unwrap()["provider"], "openrouter");
+        let created = create_api_credential_with_config(
+            &pool,
+            "codex",
+            "Router",
+            r#"{"base_url":"https://openrouter.ai/api/v1","interface_format":"openai"}"#,
+        )
+        .await;
+        assert_eq!(
+            serde_json::to_value(&created).unwrap()["provider"],
+            "openrouter"
+        );
+        let fetched = RouteCredentialRepository::get(&pool, &created.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&fetched).unwrap()["provider"],
+            "openrouter"
+        );
+        let page = RouteCredentialRepository::page(
+            &pool,
+            page_request("codex", 1, RouteCredentialPoolScope::OutOfPool),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&page.items[0]).unwrap()["provider"],
+            "openrouter"
+        );
+        let listed = RouteCredentialRepository::list_by_platform(&pool, "codex")
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&listed[0]).unwrap()["provider"],
+            "openrouter"
+        );
+        let selected = RouteCredentialRepository::list_by_ids(
+            &pool,
+            &[created.id.clone()],
+            &RouteCredentialSelectionContext {
+                platform: "codex".to_string(),
+                group_id: None,
+                pool_scope: RouteCredentialPoolScope::OutOfPool,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&selected[0]).unwrap()["provider"],
+            "openrouter"
+        );
     }
 
     #[tokio::test]
@@ -2680,39 +2938,107 @@ mod tests {
         crate::database::run_migrations(&pool).await.unwrap();
         let config = r#"{"base_url":"https://example.com","interface_format":"openai","model_mappings":[{"from":"gpt-image-2","to":"gpt-image-2","capabilities":["image.generate"]}]}"#;
         let api = create_api_credential_with_config(&pool, "codex", "Image API", config).await;
-        RouteCredentialRepository::create(&pool, "codex", "official", "Subscription", None, "ok", None, "{}", config, "{}").await.unwrap();
+        RouteCredentialRepository::create(
+            &pool,
+            "codex",
+            "official",
+            "Subscription",
+            None,
+            "ok",
+            None,
+            "{}",
+            config,
+            "{}",
+        )
+        .await
+        .unwrap();
         let mut request = page_request("codex", 1, RouteCredentialPoolScope::OutOfPool);
         request.capability = Some("image.generate".to_string());
-        let page = RouteCredentialRepository::page(&pool, request).await.unwrap();
+        let page = RouteCredentialRepository::page(&pool, request)
+            .await
+            .unwrap();
         assert_eq!(page.total, 1);
-        assert_eq!(page.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), vec![api.id.as_str()]);
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![api.id.as_str()]
+        );
     }
 
     #[tokio::test]
     async fn provider_and_kind_filters_keep_pages_and_reorder_in_the_same_source() {
         let pool = crate::database::create_memory_pool().await.unwrap();
         crate::database::run_migrations(&pool).await.unwrap();
-        let first = create_api_credential_with_config(&pool, "codex", "First relay", r#"{"base_url":"https://openrouter.ai/api/v1","interface_format":"openai"}"#).await;
+        let first = create_api_credential_with_config(
+            &pool,
+            "codex",
+            "First relay",
+            r#"{"base_url":"https://openrouter.ai/api/v1","interface_format":"openai"}"#,
+        )
+        .await;
         let other = create_api_credential(&pool, "codex", "Custom relay").await;
-        let second = create_api_credential_with_config(&pool, "codex", "Second relay", r#"{"base_url":"https://openrouter.ai/api/v1","interface_format":"openai"}"#).await;
-        RouteCredentialRepository::create(&pool, "claude", "official", "Subscription", None, "ok", None, "{}", "{}", "{}").await.unwrap();
+        let second = create_api_credential_with_config(
+            &pool,
+            "codex",
+            "Second relay",
+            r#"{"base_url":"https://openrouter.ai/api/v1","interface_format":"openai"}"#,
+        )
+        .await;
+        RouteCredentialRepository::create(
+            &pool,
+            "claude",
+            "official",
+            "Subscription",
+            None,
+            "ok",
+            None,
+            "{}",
+            "{}",
+            "{}",
+        )
+        .await
+        .unwrap();
         let request: RouteCredentialPageRequest = serde_json::from_value(serde_json::json!({
             "platform": "codex", "page": 1, "page_size": 20, "filters": [], "pool_scope": "out_of_pool",
             "provider": "openrouter", "kind": "api"
         })).unwrap();
-        let page = RouteCredentialRepository::page(&pool, request).await.unwrap();
+        let page = RouteCredentialRepository::page(&pool, request)
+            .await
+            .unwrap();
         assert_eq!(page.total, 2);
-        assert_eq!(page.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), vec![first.id.as_str(), second.id.as_str()]);
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![first.id.as_str(), second.id.as_str()]
+        );
         let reorder: ReorderRouteCredentialInput = serde_json::from_value(serde_json::json!({
             "platform": "codex", "moved_account_id": second.id, "previous_account_id": null,
             "next_account_id": first.id, "filters": [], "pool_scope": "out_of_pool", "page_size": 20,
             "provider": "openrouter", "kind": "api"
         })).unwrap();
-        let changed = RouteCredentialRepository::reorder(&pool, reorder).await.unwrap();
+        let changed = RouteCredentialRepository::reorder(&pool, reorder)
+            .await
+            .unwrap();
         assert_eq!(changed.total, 2);
-        assert_eq!(changed.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), vec![second.id.as_str(), first.id.as_str()]);
-        let unchanged = RouteCredentialRepository::get(&pool, &other.id).await.unwrap();
-        assert_eq!(unchanged.sort_order, other.sort_order, "filtered reordering must not move other providers");
+        assert_eq!(
+            changed
+                .items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![second.id.as_str(), first.id.as_str()]
+        );
+        let unchanged = RouteCredentialRepository::get(&pool, &other.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            unchanged.sort_order, other.sort_order,
+            "filtered reordering must not move other providers"
+        );
     }
 
     #[tokio::test]
@@ -2755,11 +3081,12 @@ mod tests {
                 page: 1,
                 page_size: 20,
                 filters: Vec::new(),
+                keyword: None,
                 pool_scope: RouteCredentialPoolScope::InPool,
                 group_id: Some(alternate_group),
                 capability: None,
-            provider: None,
-            kind: None,
+                provider: None,
+                kind: None,
             },
         )
         .await
@@ -2767,6 +3094,106 @@ mod tests {
 
         assert_eq!(page.items.len(), 1);
         assert_eq!(page.items[0].id, alternate_account);
+    }
+
+    #[tokio::test]
+    async fn page_filters_accounts_by_keyword_before_counting_pages() {
+        let pool = crate::database::create_memory_pool().await.unwrap();
+        crate::database::run_migrations(&pool).await.unwrap();
+        let hit = create_api_credential_with_config(
+            &pool,
+            "codex",
+            "Needle Account",
+            r#"{"base_url":"https://openrouter.ai/api/v1","interface_format":"openai"}"#,
+        )
+        .await;
+        for index in 0..20 {
+            create_api_credential(&pool, "codex", &format!("Other Account {index}")).await;
+        }
+
+        // Go through serde so this regression also protects compatibility with
+        // older callers that omit the newly optional keyword field.
+        let request: RouteCredentialPageRequest = serde_json::from_value(serde_json::json!({
+            "platform": "codex",
+            "page": 1,
+            "page_size": 20,
+            "filters": [],
+            "pool_scope": "out_of_pool",
+            "keyword": "  nEeDlE  "
+        }))
+        .unwrap();
+        let page = RouteCredentialRepository::page(&pool, request)
+            .await
+            .unwrap();
+
+        assert_eq!(page.total, 1, "total must reflect keyword filtering");
+        assert_eq!(
+            page.page_count, 1,
+            "page count must reflect keyword filtering"
+        );
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![hit.id.as_str()]
+        );
+
+        let provider_request: RouteCredentialPageRequest =
+            serde_json::from_value(serde_json::json!({
+                "platform": "codex",
+                "page": 1,
+                "page_size": 20,
+                "filters": [],
+                "pool_scope": "out_of_pool",
+                "keyword": "OPENROUTER"
+            }))
+            .unwrap();
+        let provider_page = RouteCredentialRepository::page(&pool, provider_request)
+            .await
+            .unwrap();
+        assert_eq!(
+            provider_page.total, 1,
+            "provider metadata is searchable case-insensitively"
+        );
+        assert_eq!(provider_page.items[0].id, hit.id);
+    }
+
+    #[tokio::test]
+    async fn reorder_keeps_keyword_filtered_neighbors_adjacent() {
+        let pool = crate::database::create_memory_pool().await.unwrap();
+        crate::database::run_migrations(&pool).await.unwrap();
+        let first = create_api_credential(&pool, "codex", "Needle First").await;
+        create_api_credential(&pool, "codex", "Unmatched Middle").await;
+        let second = create_api_credential(&pool, "codex", "Needle Second").await;
+        let third = create_api_credential(&pool, "codex", "Needle Third").await;
+
+        let input: ReorderRouteCredentialInput = serde_json::from_value(serde_json::json!({
+            "platform": "codex",
+            "moved_account_id": third.id,
+            "previous_account_id": first.id,
+            "next_account_id": second.id,
+            "filters": [],
+            "pool_scope": "out_of_pool",
+            "page_size": 20,
+            "keyword": "needle"
+        }))
+        .unwrap();
+        let result = RouteCredentialRepository::reorder(&pool, input).await;
+
+        assert!(
+            result.is_ok(),
+            "filtered neighbors should be valid when nonmatching rows are interleaved"
+        );
+        let page = result.unwrap();
+        assert_eq!(page.total, 2);
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|item| item.display_name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Needle First", "Needle Third", "Needle Second"]
+        );
     }
 
     /// 按能力过滤只留**声明了**该能力的账号。
@@ -2806,6 +3233,7 @@ mod tests {
                 page: 1,
                 page_size: 20,
                 filters: Vec::new(),
+                keyword: None,
                 pool_scope: RouteCredentialPoolScope::OutOfPool,
                 group_id: None,
                 capability: Some("image.generate".to_string()),
@@ -2850,11 +3278,12 @@ mod tests {
                 page: 1,
                 page_size: 20,
                 filters: Vec::new(),
+                keyword: None,
                 pool_scope: RouteCredentialPoolScope::OutOfPool,
                 group_id: None,
                 capability: None,
-            provider: None,
-            kind: None,
+                provider: None,
+                kind: None,
             },
         )
         .await
@@ -3986,11 +4415,12 @@ mod tests {
                 previous_account_id: Some(member_ids[18].clone()),
                 next_account_id: Some(member_ids[19].clone()),
                 filters: Vec::new(),
+                keyword: None,
                 pool_scope: RouteCredentialPoolScope::InPool,
                 page_size: 20,
                 capability: None,
-            provider: None,
-            kind: None,
+                provider: None,
+                kind: None,
             },
         )
         .await
@@ -4046,11 +4476,12 @@ mod tests {
                 previous_account_id: None,
                 next_account_id: Some(ids[0].clone()),
                 filters: Vec::new(),
+                keyword: None,
                 pool_scope: RouteCredentialPoolScope::OutOfPool,
                 page_size: 20,
                 capability: None,
-            provider: None,
-            kind: None,
+                provider: None,
+                kind: None,
             },
         )
         .await
@@ -4090,11 +4521,12 @@ mod tests {
                 previous_account_id: None,
                 next_account_id: Some(ids[1].clone()),
                 filters: Vec::new(),
+                keyword: None,
                 pool_scope: RouteCredentialPoolScope::OutOfPool,
                 page_size: 20,
                 capability: None,
-            provider: None,
-            kind: None,
+                provider: None,
+                kind: None,
             },
         )
         .await

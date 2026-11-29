@@ -262,10 +262,9 @@ impl RouteModelTestService {
         };
 
         let client = match account_proxy_url(&credential.config_json) {
-            Some(proxy_url) => build_outbound_http_client_with_proxy(
-                Some(Duration::from_secs(30)),
-                &proxy_url,
-            ),
+            Some(proxy_url) => {
+                build_outbound_http_client_with_proxy(Some(Duration::from_secs(30)), &proxy_url)
+            }
             None => build_outbound_http_client(Some(Duration::from_secs(30))),
         };
         let client = match client {
@@ -430,7 +429,14 @@ impl RouteModelTestService {
         route_proxy_base_url: &str,
         root_certificate_pem: Option<&[u8]>,
     ) -> Result<RoutePoolModelTestOutcome, AppError> {
-        Self::test_model_through_proxy_with_activity(pool, request, route_proxy_base_url, root_certificate_pem, None).await
+        Self::test_model_through_proxy_with_activity(
+            pool,
+            request,
+            route_proxy_base_url,
+            root_certificate_pem,
+            None,
+        )
+        .await
     }
 
     pub async fn test_model_through_proxy_with_activity(
@@ -438,7 +444,9 @@ impl RouteModelTestService {
         request: RoutePoolModelTestRequest,
         route_proxy_base_url: &str,
         root_certificate_pem: Option<&[u8]>,
-        activity: Option<&crate::services::route_proxy_active_attempts::RouteProxyActiveAttemptRegistry>,
+        activity: Option<
+            &crate::services::route_proxy_active_attempts::RouteProxyActiveAttemptRegistry,
+        >,
     ) -> Result<RoutePoolModelTestOutcome, AppError> {
         let requested_account_id = request
             .account_id

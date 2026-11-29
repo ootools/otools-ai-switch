@@ -962,7 +962,10 @@ mod tests {
 
             assert_eq!(rules.len(), 1, "no duplicate for {configured}: {json}");
             assert_eq!(rules[0]["providerId"], "hand-made");
-            assert_eq!(rules[0]["config"]["access"]["apiKey"], format!("{CODEX_KEY}.zcode"));
+            assert_eq!(
+                rules[0]["config"]["access"]["apiKey"],
+                format!("{CODEX_KEY}.zcode")
+            );
         }
     }
 

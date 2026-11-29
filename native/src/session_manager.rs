@@ -48,13 +48,17 @@ pub fn scan_sessions(platform: Option<&str>) -> Vec<SessionMeta> {
     let mut sessions = Vec::new();
 
     for spec in provider_specs() {
-        if crate::runtime::is_cancelled() { break; }
+        if crate::runtime::is_cancelled() {
+            break;
+        }
         if platform.as_deref().is_some_and(|value| value != spec.id) {
             continue;
         }
 
         for root in spec.roots.iter().filter(|root| root.exists()) {
-            if crate::runtime::is_cancelled() { break; }
+            if crate::runtime::is_cancelled() {
+                break;
+            }
             let mut files = Vec::new();
             collect_session_files(
                 root,
@@ -65,7 +69,9 @@ pub fn scan_sessions(platform: Option<&str>) -> Vec<SessionMeta> {
             );
 
             for path in files {
-                if crate::runtime::is_cancelled() { break; }
+                if crate::runtime::is_cancelled() {
+                    break;
+                }
                 let key = path.to_string_lossy().to_string();
                 if !seen.insert(key.clone()) {
                     continue;
@@ -103,7 +109,9 @@ pub fn load_messages(_provider_id: &str, source_path: &str) -> Result<Vec<Sessio
     let mut messages = Vec::new();
 
     for line in reader.lines().take(2_000) {
-        if crate::runtime::is_cancelled() { break; }
+        if crate::runtime::is_cancelled() {
+            break;
+        }
         let line = line.map_err(|error| format!("Could not read session line: {error}"))?;
         if let Ok(value) = serde_json::from_str::<Value>(&line) {
             if let Some(message) = message_from_value(&value) {
@@ -191,7 +199,9 @@ pub(crate) fn collect_session_files(
     };
 
     for entry in entries.flatten() {
-        if crate::runtime::is_cancelled() { break; }
+        if crate::runtime::is_cancelled() {
+            break;
+        }
         let path = entry.path();
         if path.is_dir() {
             collect_session_files(&path, extensions, depth - 1, limit, files);
@@ -312,7 +322,9 @@ fn message_from_value(value: &Value) -> Option<SessionMessage> {
     ];
 
     for candidate in candidates {
-        if crate::runtime::is_cancelled() { break; }
+        if crate::runtime::is_cancelled() {
+            break;
+        }
         let content = text_field(candidate, &["content", "text", "message"])
             .or_else(|| content_array(candidate.get("content")));
         if let Some(content) = content {
@@ -352,7 +364,9 @@ fn content_array(value: Option<&Value>) -> Option<String> {
 
 fn timestamp_from_value(value: &Value) -> Option<i64> {
     for key in ["timestamp", "created_at", "createdAt", "ts"] {
-        if crate::runtime::is_cancelled() { break; }
+        if crate::runtime::is_cancelled() {
+            break;
+        }
         let candidate = value.get(key)?;
         if let Some(number) = candidate.as_i64() {
             return Some(number);
@@ -374,7 +388,9 @@ fn extract_session_id(path: &Path) -> Option<String> {
     let reader = BufReader::new(file);
 
     for line in reader.lines().take(20).flatten() {
-        if crate::runtime::is_cancelled() { break; }
+        if crate::runtime::is_cancelled() {
+            break;
+        }
         let value: Value = serde_json::from_str(&line).ok()?;
         for candidate in [
             value.get("session_id"),
@@ -396,7 +412,9 @@ fn extract_project_dir(path: &Path) -> Option<String> {
     let reader = BufReader::new(file);
 
     for line in reader.lines().take(20).flatten() {
-        if crate::runtime::is_cancelled() { break; }
+        if crate::runtime::is_cancelled() {
+            break;
+        }
         let value: Value = serde_json::from_str(&line).ok()?;
         for candidate in [
             value.get("cwd"),

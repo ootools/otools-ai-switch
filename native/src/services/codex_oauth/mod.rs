@@ -219,8 +219,16 @@ impl CodexOAuthRuntime {
         if let Some(id) = session_id {
             let _ = self.cancel(&id).await;
         }
-        let task = self.state.lock().await.session.as_mut().and_then(|session| session.task.take());
-        if let Some(task) = task { let _ = task.await; }
+        let task = self
+            .state
+            .lock()
+            .await
+            .session
+            .as_mut()
+            .and_then(|session| session.task.take());
+        if let Some(task) = task {
+            let _ = task.await;
+        }
     }
 }
 

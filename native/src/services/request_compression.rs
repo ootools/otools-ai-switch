@@ -65,10 +65,8 @@ pub(crate) fn encode_request_body(
         }
         static HOSTS: OnceLock<Vec<String>> = OnceLock::new();
         let hosts = HOSTS.get_or_init(|| {
-            serde_json::from_str(include_str!(
-                "../../resources/requestCompressionHosts.json"
-            ))
-            .expect("valid built-in request compression hosts")
+            serde_json::from_str(include_str!("../../resources/requestCompressionHosts.json"))
+                .expect("valid built-in request compression hosts")
         });
         if !target.host_str().is_some_and(|host| {
             hosts

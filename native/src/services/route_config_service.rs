@@ -403,8 +403,10 @@ impl RouteConfigService {
                 adapter.requires_client_models(),
             )
             .await?;
-            let route_proxy_key = route_proxy_key_for_client(&route_proxy_key, adapter.client_key());
-            let aliases = RouteProxyKeyRepository::list_aliases_for_platform(pool, &platform).await?;
+            let route_proxy_key =
+                route_proxy_key_for_client(&route_proxy_key, adapter.client_key());
+            let aliases =
+                RouteProxyKeyRepository::list_aliases_for_platform(pool, &platform).await?;
             requests.push(ConfigWriteRequest {
                 adapter,
                 home: home.to_path_buf(),
@@ -860,9 +862,7 @@ impl RouteConfigService {
             ),
         };
         let mode = RoutePoolRepository::model_mode(pool, PlatformId::Claude.as_str()).await?;
-        let overrides = parse_claude_slot_overrides(
-            settings.claude_slot_overrides_json.as_deref(),
-        );
+        let overrides = parse_claude_slot_overrides(settings.claude_slot_overrides_json.as_deref());
         Ok(Self::apply_claude_slot_overrides(
             automatic,
             overrides.for_mode(mode),
@@ -945,10 +945,7 @@ impl RouteConfigService {
                 ClaudeSlotAccount {
                     id: credential.id.clone(),
                     display_name: credential.display_name.clone(),
-                    model_prefixes: accepted_prefixes(
-                        &credential.display_name,
-                        &credential.id,
-                    ),
+                    model_prefixes: accepted_prefixes(&credential.display_name, &credential.id),
                     mappings,
                 }
             })
@@ -1077,9 +1074,8 @@ impl RouteConfigService {
         ) {
             for model in models {
                 if let Some(window) = model.get_mut("context_window").and_then(|v| v.as_u64()) {
-                    *model
-                        .get_mut("context_window")
-                        .expect("checked above") = Value::from(window.min(threshold as u64));
+                    *model.get_mut("context_window").expect("checked above") =
+                        Value::from(window.min(threshold as u64));
                 }
             }
         }
@@ -1716,9 +1712,17 @@ mod tests {
         .await
         .expect("first write");
 
-        let written_key = tokio::fs::read_to_string(fixture.home.join(".hermes/config.yaml")).await.unwrap();
-        let base_key = RouteProxyKeyRepository::get_existing_platform_key(&fixture.pool, "hermes").await.unwrap().unwrap();
-        assert!(written_key.contains(&format!("{base_key}.hermes")), "{written_key}");
+        let written_key = tokio::fs::read_to_string(fixture.home.join(".hermes/config.yaml"))
+            .await
+            .unwrap();
+        let base_key = RouteProxyKeyRepository::get_existing_platform_key(&fixture.pool, "hermes")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            written_key.contains(&format!("{base_key}.hermes")),
+            "{written_key}"
+        );
         let outcomes = RouteConfigService::write_existing_configs_for_home(
             &fixture.paths,
             &fixture.pool,
@@ -1737,7 +1741,10 @@ mod tests {
             .expect("hermes config");
         assert!(written.contains("https://127.0.0.1:19528/v1"), "{written}");
         assert!(written.contains("glm-5.3"), "{written}");
-        assert!(written.contains(&format!("{base_key}.hermes")), "rewrite lost client suffix: {written}");
+        assert!(
+            written.contains(&format!("{base_key}.hermes")),
+            "rewrite lost client suffix: {written}"
+        );
     }
 
     #[tokio::test]
@@ -2209,7 +2216,10 @@ command = "npx"
         assert_eq!(json["env"]["EXISTING_FLAG"], "1");
         assert_eq!(json["env"]["ANTHROPIC_BASE_URL"], "https://127.0.0.1:43111");
         // The key Claude Code actually authenticates with.
-        assert_eq!(json["env"]["ANTHROPIC_AUTH_TOKEN"], "sk-ai-switch-test.claude_code");
+        assert_eq!(
+            json["env"]["ANTHROPIC_AUTH_TOKEN"],
+            "sk-ai-switch-test.claude_code"
+        );
         assert!(json["env"].get("AI_SWITCH_ROUTE_PROXY_API_KEY").is_none());
         assert_eq!(
             json["aiSwitch"]["routeProxy"]["baseUrl"],
@@ -2448,7 +2458,10 @@ command = "npx"
             .expect("sonnet aggregate row");
         assert_eq!(sonnet_row.accounts.len(), 1);
         assert_eq!(sonnet_row.accounts[0].mappings[0].model, "provider-sonnet");
-        assert_eq!(sonnet_row.consensus_model.as_deref(), Some("claude-sonnet-alias[1M]"));
+        assert_eq!(
+            sonnet_row.consensus_model.as_deref(),
+            Some("claude-sonnet-alias[1M]")
+        );
         let opus_row = plan
             .aggregate_rows
             .iter()
@@ -4333,8 +4346,7 @@ model_provider = "ai-switch"
         let already_suffixed = r#"{"precise":{"slots":{"claude-sonnet-alias":{"model":"AcctA/sonnet[1M]","supports_1m":true}}}}"#;
         let plan = RouteConfigService::apply_claude_slot_overrides(
             automatic_slot_plan(),
-            parse_claude_slot_overrides(Some(already_suffixed))
-                .for_mode(PoolModelMode::Precise),
+            parse_claude_slot_overrides(Some(already_suffixed)).for_mode(PoolModelMode::Precise),
         );
         assert_eq!(plan.slots[0].model.as_deref(), Some("AcctA/sonnet[1M]"));
 

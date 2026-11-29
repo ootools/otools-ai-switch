@@ -735,7 +735,11 @@ mod tests {
             id: "credential-1".to_string(),
             platform: platform.to_string(),
             kind: kind.to_string(),
-            provider: if kind == "official" { platform.to_string() } else { "custom".to_string() },
+            provider: if kind == "official" {
+                platform.to_string()
+            } else {
+                "custom".to_string()
+            },
             display_name: "Test credential".to_string(),
             email: Some("current@example.com".to_string()),
             status: "ok".to_string(),

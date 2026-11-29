@@ -134,7 +134,8 @@ impl VideoGenerationService {
                 "A model is required",
             ));
         }
-        let model_match_mode = crate::services::route_model_capability::ModelMatchMode::ClientFacing;
+        let model_match_mode =
+            crate::services::route_model_capability::ModelMatchMode::ClientFacing;
         let selected_model = model.as_str();
         if request.prompt.trim().is_empty() && request.image.is_none() {
             return Err(validation(
@@ -156,13 +157,22 @@ impl VideoGenerationService {
         }
 
         // 选号（含方言）：必须早于建体，因为上游请求体的形状由方言决定。
-        let group = Self::select_route_group(state, platform, selected_model, model_match_mode).await?;
+        let group =
+            Self::select_route_group(state, platform, selected_model, model_match_mode).await?;
 
         let has_image = request.image.is_some();
         let path = upstream_submit_path(group.dialect, has_image);
-        let (upstream_task_id, credential_id, upstream_model) =
-            Self::forward_submit(state, platform, group.dialect, &path, &request, selected_model, model_match_mode, &group.credential_ids)
-                .await?;
+        let (upstream_task_id, credential_id, upstream_model) = Self::forward_submit(
+            state,
+            platform,
+            group.dialect,
+            &path,
+            &request,
+            selected_model,
+            model_match_mode,
+            &group.credential_ids,
+        )
+        .await?;
 
         // 轮转：`forward_request` 只看到一个账号，它的推进是 `(0+1)%1=0`，
         // 会把游标按回 0，所以这里按整个候选列表推进一格。
@@ -238,12 +248,7 @@ impl VideoGenerationService {
     /// 游标按**池身份**命名（不是模态）：候选池就是那个池，模态只是池内的一个
     /// 筛选条件。所以视频与文本共用一个轮询指针 —— 它只影响「从第几个账号开始
     /// 试」，不影响选谁。
-    async fn advance_route_cursor(
-        state: &AppState,
-        platform: &str,
-        cursor: i64,
-        ready_len: usize,
-    ) {
+    async fn advance_route_cursor(state: &AppState, platform: &str, cursor: i64, ready_len: usize) {
         if ready_len == 0 {
             return;
         }
@@ -310,14 +315,21 @@ impl VideoGenerationService {
         let mut last_error: Option<AppError> = None;
         for account_id in account_ids {
             let account = crate::database::repositories::route_credential_repository::RouteCredentialRepository::get(&state.pool, account_id).await?;
-            let capability = crate::services::route_model_capability::parse_model_capability(&account.config_json);
-            let upstream_model = crate::services::route_model_capability::resolve_mapping_target(&capability.mappings, selected_model, model_match_mode)
-                .unwrap_or_else(|| selected_model.to_string());
+            let capability = crate::services::route_model_capability::parse_model_capability(
+                &account.config_json,
+            );
+            let upstream_model = crate::services::route_model_capability::resolve_mapping_target(
+                &capability.mappings,
+                selected_model,
+                model_match_mode,
+            )
+            .unwrap_or_else(|| selected_model.to_string());
             let body = upstream_body(dialect, &upstream_model, request)
                 .map_err(|error| validation("videogen.upstream_body", &error))?;
             let single = [account_id.clone()];
-            let proxy = Self::proxy_state(state, platform, Some(&single))?
-                .with_model_match_mode(crate::services::route_model_capability::ModelMatchMode::Upstream);
+            let proxy = Self::proxy_state(state, platform, Some(&single))?.with_model_match_mode(
+                crate::services::route_model_capability::ModelMatchMode::Upstream,
+            );
             let mut headers = HeaderMap::new();
             headers.insert("content-type", HeaderValue::from_static("application/json"));
             let uri = Uri::from_str_checked(path)?;
@@ -370,16 +382,17 @@ impl VideoGenerationService {
         platform: &str,
         credential_ids: Option<&[String]>,
     ) -> Result<ProxyAppState, AppError> {
-        let platform_id = PlatformId::parse(platform).map_err(|error| {
-            validation("validation.video_platform", &error.to_string())
-        })?;
+        let platform_id = PlatformId::parse(platform)
+            .map_err(|error| validation("validation.video_platform", &error.to_string()))?;
         let proxy = build_proxy_state(state.pool.clone(), &state.route_proxy);
         // A pinned task must return to its submitting account, even after the
         // active group changes. No account set means use the current active pool.
         let proxy = match credential_ids {
             Some(ids) => proxy.with_access_scope(
                 platform_id,
-                ids.iter().cloned().collect::<std::collections::HashSet<_>>(),
+                ids.iter()
+                    .cloned()
+                    .collect::<std::collections::HashSet<_>>(),
             ),
             None => proxy.with_platform_scope(platform_id),
         };
@@ -387,10 +400,7 @@ impl VideoGenerationService {
     }
 
     /// 向 `forward_request` 打一次上游状态查询，返回统一化的状态。
-    async fn forward_poll(
-        state: &AppState,
-        task: &VideoTask,
-    ) -> Result<UpstreamStatus, AppError> {
+    async fn forward_poll(state: &AppState, task: &VideoTask) -> Result<UpstreamStatus, AppError> {
         let dialect = VideoDialect::parse(&task.dialect).ok_or_else(|| {
             validation(
                 "videogen.dialect",
@@ -453,8 +463,7 @@ impl VideoGenerationService {
     /// 加 10 分钟余量；下限 `MIN_POLL_ATTEMPTS`。没有时长信息（智谱这类不收
     /// 时长的方言，出片时长由模型定）用下限兜底。
     fn poll_budget(duration_seconds: Option<i64>) -> i64 {
-        let dynamic =
-            duration_seconds.unwrap_or(0) / POLL_INTERVAL_SECONDS as i64 + 60;
+        let dynamic = duration_seconds.unwrap_or(0) / POLL_INTERVAL_SECONDS as i64 + 60;
         dynamic.max(MIN_POLL_ATTEMPTS)
     }
 
@@ -472,14 +481,7 @@ impl VideoGenerationService {
                 "Gave up polling after {} attempts (budget for this task)",
                 task.attempt_count
             );
-            return Self::settle(
-                state,
-                &task,
-                VideoTaskStatus::Failed,
-                None,
-                Some(&message),
-            )
-            .await;
+            return Self::settle(state, &task, VideoTaskStatus::Failed, None, Some(&message)).await;
         }
         let upstream = match Self::forward_poll(state, &task).await {
             Ok(upstream) => upstream,
@@ -551,7 +553,15 @@ impl VideoGenerationService {
         url: Option<&str>,
         error: Option<&str>,
     ) -> Result<VideoTask, AppError> {
-        Self::settle_with_callback_policy(state, task, status, url, error, CallbackTargetPolicy::current()).await
+        Self::settle_with_callback_policy(
+            state,
+            task,
+            status,
+            url,
+            error,
+            CallbackTargetPolicy::current(),
+        )
+        .await
     }
 
     async fn settle_with_callback_policy(
@@ -597,12 +607,21 @@ impl VideoGenerationService {
             // 资格，同一笔回调只会 POST 一次。认领即计数，投递失败不用再
             // bump —— 剩余预算自然少一次，死地址照样会耗尽预算停下。
             if let Some(token) = VideoGenerationRepository::claim_callback_attempt(
-                &state.pool, &task.task_id, MAX_CALLBACK_ATTEMPTS,
-            ).await.unwrap_or(None) {
+                &state.pool,
+                &task.task_id,
+                MAX_CALLBACK_ATTEMPTS,
+            )
+            .await
+            .unwrap_or(None)
+            {
                 let delivered = Self::deliver_callback(&task, callback_policy).await.is_ok();
                 return VideoGenerationRepository::finish_callback_attempt(
-                    &state.pool, &task.task_id, &token, delivered,
-                ).await;
+                    &state.pool,
+                    &task.task_id,
+                    &token,
+                    delivered,
+                )
+                .await;
             }
         }
         Ok(task)
@@ -615,7 +634,10 @@ impl VideoGenerationService {
     ///
     /// 这里不经过路由池：回调是网关自己发出的出站请求，与上游渠道的选账号、
     /// 计费、日志都无关（计费在提交那一刀已经切完了）。
-    async fn deliver_callback(task: &VideoTask, policy: CallbackTargetPolicy) -> Result<(), AppError> {
+    async fn deliver_callback(
+        task: &VideoTask,
+        policy: CallbackTargetPolicy,
+    ) -> Result<(), AppError> {
         let url = task.callback_url.as_deref().ok_or_else(|| {
             validation("videogen.callback", "Task has no callback URL registered")
         })?;
@@ -672,14 +694,24 @@ impl VideoGenerationService {
             // 认领制（复审 3d）：与 `settle` 的投递、以及别的执行体重投循环
             // 并发时，只有拿到资格的那个会 POST。
             let Some(token) = VideoGenerationRepository::claim_callback_attempt(
-                &state.pool, &task.task_id, MAX_CALLBACK_ATTEMPTS,
-            ).await.unwrap_or(None) else {
+                &state.pool,
+                &task.task_id,
+                MAX_CALLBACK_ATTEMPTS,
+            )
+            .await
+            .unwrap_or(None) else {
                 continue;
             };
-            let delivered = Self::deliver_callback(&task, CallbackTargetPolicy::current()).await.is_ok();
+            let delivered = Self::deliver_callback(&task, CallbackTargetPolicy::current())
+                .await
+                .is_ok();
             let _ = VideoGenerationRepository::finish_callback_attempt(
-                &state.pool, &task.task_id, &token, delivered,
-            ).await;
+                &state.pool,
+                &task.task_id,
+                &token,
+                delivered,
+            )
+            .await;
         }
     }
 
@@ -745,7 +777,6 @@ impl VideoGenerationService {
             let _ = Self::advance_all(&state, POLL_BATCH_LIMIT).await;
         }
     }
-
 }
 
 /// MiniMax 的轮询把 task_id 放在 query string 上，其余方言走路径参数。
@@ -813,8 +844,8 @@ mod tests {
 
     #[tokio::test]
     async fn video_alias_is_resolved_for_the_selected_account_before_native_serialization() {
-        use crate::database::{create_memory_pool, run_migrations};
         use crate::database::repositories::route_credential_repository::RouteCredentialRepository;
+        use crate::database::{create_memory_pool, run_migrations};
         use axum::{Json, Router};
         use serde_json::{json, Value};
         let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
@@ -832,11 +863,28 @@ mod tests {
         let pool = create_memory_pool().await.unwrap();
         run_migrations(&pool).await.unwrap();
         let account = RouteCredentialRepository::create(&pool, "codex", "api", "Kling alias", None, "ok", None, r#"{"api_key":"test-key"}"#, &json!({"base_url":format!("http://{address}/v1"),"interface_format":"kling","model_mappings":[{"from":"demo-video","to":"kling-v1","capabilities":["video.generate"]}]}).to_string(), "{}").await.unwrap();
-        RoutePoolRepository::replace_members(&pool, "codex", std::slice::from_ref(&account.id)).await.unwrap();
+        RoutePoolRepository::replace_members(&pool, "codex", std::slice::from_ref(&account.id))
+            .await
+            .unwrap();
         let state = test_app_state(pool.clone(), Default::default());
-        let outcome = VideoGenerationService::submit(&state, SubmitVideoInput { platform:"codex".into(), request:VideoGenerationRequest::parse(br#"{"model":"demo-video","prompt":"a cat"}"#).unwrap(), session_id:None, message_id:None }).await.unwrap();
+        let outcome = VideoGenerationService::submit(
+            &state,
+            SubmitVideoInput {
+                platform: "codex".into(),
+                request: VideoGenerationRequest::parse(
+                    br#"{"model":"demo-video","prompt":"a cat"}"#,
+                )
+                .unwrap(),
+                session_id: None,
+                message_id: None,
+            },
+        )
+        .await
+        .unwrap();
         assert_eq!(captured.lock().unwrap()[0]["model_name"], "kling-v1");
-        let task = VideoGenerationRepository::get_task(&pool, &outcome.task_id).await.unwrap();
+        let task = VideoGenerationRepository::get_task(&pool, &outcome.task_id)
+            .await
+            .unwrap();
         assert_eq!(task.model, "demo-video");
         assert_eq!(task.upstream_model.as_deref(), Some("kling-v1"));
         upstream.abort();
@@ -1022,19 +1070,24 @@ mod tests {
         assert!(!task_id.is_empty());
 
         // 落库的上游 task_id / 方言必须是可灵那套
-        let stored: (String, String) = sqlx::query_as(
-            "SELECT upstream_task_id,dialect FROM videogen_tasks WHERE task_id=?",
-        )
-        .bind(&task_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(stored, ("upstream-kling-1".to_string(), "kling".to_string()));
+        let stored: (String, String) =
+            sqlx::query_as("SELECT upstream_task_id,dialect FROM videogen_tasks WHERE task_id=?")
+                .bind(&task_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            stored,
+            ("upstream-kling-1".to_string(), "kling".to_string())
+        );
 
         // ── 2) 状态查询（refresh=1 直接打上游）──
-        let refreshed: Value =
-            serde_json::from_slice(&VideoGenerationService::status(&state, &task_id, true).await.unwrap())
-                .unwrap();
+        let refreshed: Value = serde_json::from_slice(
+            &VideoGenerationService::status(&state, &task_id, true)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(refreshed["status"], "processing");
         assert_eq!(refreshed["task_id"], task_id);
 
@@ -1044,9 +1097,8 @@ mod tests {
         // 正常推进 —— 顺便验证「间隔外的任务循环必轮」。
         sqlx::query("UPDATE videogen_tasks SET last_polled_at=? WHERE task_id=?")
             .bind(
-                (chrono::Utc::now()
-                    - chrono::Duration::seconds(POLL_INTERVAL_SECONDS as i64 * 2))
-                .to_rfc3339(),
+                (chrono::Utc::now() - chrono::Duration::seconds(POLL_INTERVAL_SECONDS as i64 * 2))
+                    .to_rfc3339(),
             )
             .bind(&task_id)
             .execute(&pool)
@@ -1054,11 +1106,19 @@ mod tests {
             .unwrap();
         finished.store(true, Ordering::SeqCst);
         // 先按构建模式推进任务；本地回调 fixture 显式选择 Local，不影响 Server 策略。
-        let polled = VideoGenerationService::poll_once(&state, &task_id).await.unwrap();
+        let polled = VideoGenerationService::poll_once(&state, &task_id)
+            .await
+            .unwrap();
         let settled_task = VideoGenerationService::settle_with_callback_policy(
-            &state, &polled, VideoTaskStatus::Succeeded, polled.url.as_deref(), None,
+            &state,
+            &polled,
+            VideoTaskStatus::Succeeded,
+            polled.url.as_deref(),
+            None,
             CallbackTargetPolicy::Local,
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         let advanced = vec![settled_task];
         assert_eq!(advanced.len(), 1);
         if advanced[0].status != "succeeded" {
@@ -1080,11 +1140,17 @@ mod tests {
             );
         }
         assert_eq!(advanced[0].status, "succeeded");
-        assert_eq!(advanced[0].url.as_deref(), Some("https://cdn.example/v.mp4"));
+        assert_eq!(
+            advanced[0].url.as_deref(),
+            Some("https://cdn.example/v.mp4")
+        );
 
-        let settled: Value =
-            serde_json::from_slice(&VideoGenerationService::status(&state, &task_id, false).await.unwrap())
-                .unwrap();
+        let settled: Value = serde_json::from_slice(
+            &VideoGenerationService::status(&state, &task_id, false)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(settled["status"], "succeeded");
         assert_eq!(settled["url"], "https://cdn.example/v.mp4");
         assert_eq!(settled["format"], "mp4");
@@ -1092,7 +1158,10 @@ mod tests {
         // 上游确实被查过、且查的是可灵那条路径：说明平台钉死把请求留在了视频渠道，
         // 没有被别的平台头带去文本池。两次 = 一次 `refresh=1` + 一次轮询。
         let hits = status_hits.lock().unwrap().clone();
-        assert!(!hits.is_empty(), "upstream status endpoint was never polled");
+        assert!(
+            !hits.is_empty(),
+            "upstream status endpoint was never polled"
+        );
         assert!(
             hits.iter().all(|hit| hit == "upstream-kling-1"),
             "unexpected upstream task ids: {hits:?}"
@@ -1118,7 +1187,10 @@ mod tests {
         let again = VideoGenerationService::advance_all(&state, POLL_BATCH_LIMIT)
             .await
             .unwrap();
-        assert!(again.is_empty(), "settled task was picked up again: {again:?}");
+        assert!(
+            again.is_empty(),
+            "settled task was picked up again: {again:?}"
+        );
         assert_eq!(callbacks.lock().unwrap().len(), 1);
 
         upstream_task.abort();
@@ -1127,13 +1199,19 @@ mod tests {
     #[tokio::test]
     async fn callback_delivery_never_follows_redirects_to_another_target() {
         use crate::database::{create_memory_pool, run_migrations};
-        use axum::{Router, http::StatusCode};
-        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        use axum::{http::StatusCode, Router};
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
         let hits = Arc::new(AtomicUsize::new(0));
         let sink = hits.clone();
         let target = Router::new().fallback(move || {
             let sink = sink.clone();
-            async move { sink.fetch_add(1, Ordering::SeqCst); StatusCode::NO_CONTENT }
+            async move {
+                sink.fetch_add(1, Ordering::SeqCst);
+                StatusCode::NO_CONTENT
+            }
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let target_url = format!("http://{}/redirected", listener.local_addr().unwrap());
@@ -1144,13 +1222,37 @@ mod tests {
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let callback_url = format!("http://{}/callback", listener.local_addr().unwrap());
-        let redirect_task = tokio::spawn(async move { axum::serve(listener, redirect).await.unwrap() });
+        let redirect_task =
+            tokio::spawn(async move { axum::serve(listener, redirect).await.unwrap() });
         let pool = create_memory_pool().await.unwrap();
         run_migrations(&pool).await.unwrap();
-        let task = VideoGenerationRepository::create_task(&pool, NewVideoTask { task_id:"redirect-cb".into(), session_id:None, message_id:None, model:"m".into(), upstream_model:None, dialect:"kling".into(), credential_id:None, upstream_task_id:None, duration_seconds:None, size:None, callback_url:Some(callback_url), owner_user_id:None }).await.unwrap();
-        let result = VideoGenerationService::deliver_callback(&task, CallbackTargetPolicy::Local).await;
+        let task = VideoGenerationRepository::create_task(
+            &pool,
+            NewVideoTask {
+                task_id: "redirect-cb".into(),
+                session_id: None,
+                message_id: None,
+                model: "m".into(),
+                upstream_model: None,
+                dialect: "kling".into(),
+                credential_id: None,
+                upstream_task_id: None,
+                duration_seconds: None,
+                size: None,
+                callback_url: Some(callback_url),
+                owner_user_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        let result =
+            VideoGenerationService::deliver_callback(&task, CallbackTargetPolicy::Local).await;
         assert!(result.is_err(), "3xx must not be reported as delivered");
-        assert_eq!(hits.load(Ordering::SeqCst), 0, "unvalidated redirect target must not receive callback");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "unvalidated redirect target must not receive callback"
+        );
         redirect_task.abort();
         target_task.abort();
     }
@@ -1186,14 +1288,16 @@ mod tests {
         let hits_sink = status_hits.clone();
         let upstream = Router::new().route(
             "/v1/videos/text2video/:task_id",
-            get(move |axum::extract::Path(task_id): axum::extract::Path<String>| {
-                let hits = hits_sink.clone();
-                async move {
-                    hits.lock().unwrap().push(task_id.clone());
-                    Json(json!({"data": {"task_id": task_id, "task_status": "processing"}}))
-                        .into_response()
-                }
-            }),
+            get(
+                move |axum::extract::Path(task_id): axum::extract::Path<String>| {
+                    let hits = hits_sink.clone();
+                    async move {
+                        hits.lock().unwrap().push(task_id.clone());
+                        Json(json!({"data": {"task_id": task_id, "task_status": "processing"}}))
+                            .into_response()
+                    }
+                },
+            ),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -1283,9 +1387,8 @@ mod tests {
         // 间隔过了（拨回两个间隔）：refresh 放行
         sqlx::query("UPDATE videogen_tasks SET last_polled_at=? WHERE task_id=?")
             .bind(
-                (chrono::Utc::now()
-                    - chrono::Duration::seconds(POLL_INTERVAL_SECONDS as i64 * 2))
-                .to_rfc3339(),
+                (chrono::Utc::now() - chrono::Duration::seconds(POLL_INTERVAL_SECONDS as i64 * 2))
+                    .to_rfc3339(),
             )
             .bind("t-refresh")
             .execute(&pool)

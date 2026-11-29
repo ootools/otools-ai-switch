@@ -226,11 +226,18 @@ include!(concat!(env!("OUT_DIR"), "/bundled_skills.rs"));
 fn resolve_resource_root() -> Result<PathBuf, AppError> {
     // Resources are compiled into the DLL. Materialize only in plugin-private
     // storage, so installation never depends on host cwd or a sibling checkout.
-    let root = crate::paths::AppPaths::resolve()?.data_dir.join("resources").join("skill-packages");
+    let root = crate::paths::AppPaths::resolve()?
+        .data_dir
+        .join("resources")
+        .join("skill-packages");
     for (relative, contents) in BUNDLED_SKILLS {
         let path = root.join(relative);
-        if fs::read(&path).ok().as_deref() == Some(*contents) { continue; }
-        if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+        if fs::read(&path).ok().as_deref() == Some(*contents) {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
         fs::write(&path, contents)?;
     }
     Ok(root)

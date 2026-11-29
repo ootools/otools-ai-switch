@@ -647,6 +647,7 @@ export type RouteCredentialPageRequest = {
   page: number;
   page_size: number;
   filters: string[];
+  keyword?: string | null;
   pool_scope: RouteCredentialPoolScope;
   group_id?: string | null;
   /// 只列声明了该能力的账号（`model_mappings[*].capabilities`）。codex 页的
@@ -663,6 +664,7 @@ export type ReorderRouteCredentialInput = {
   previous_account_id?: string | null;
   next_account_id?: string | null;
   filters: string[];
+  keyword?: string | null;
   pool_scope: RouteCredentialPoolScope;
   page_size: number;
   /// 与分页请求同义：拖拽排序后要回到同一批账号。
@@ -994,7 +996,42 @@ export type ActiveProxyAttempt = {
   client_key: string;
   credential_id: string;
   credential_name: string;
+  requested_model?: string | null;
+  upstream_model?: string | null;
   started_at: string;
+};
+
+export type RecordedCharge = {
+  amount_micros: number;
+  currency: "usd" | "cny";
+};
+
+export type TrafficReplayCursor = {
+  created_at: string;
+  id: string;
+};
+
+export type TrafficReplayEvent = {
+  id: string;
+  created_at: string;
+  platform: string;
+  client_key: string | null;
+  account_id: string | null;
+  account_name: string | null;
+  success: number | null;
+  attempt: number | null;
+  duration_ms: number | null;
+  requested_model: string | null;
+  upstream_model: string | null;
+  price_usd_micros: number | null;
+  price_cny_micros: number | null;
+  price_currency: string | null;
+  price_source: string | null;
+};
+
+export type TrafficReplayPage = {
+  events: TrafficReplayEvent[];
+  next_cursor: TrafficReplayCursor | null;
 };
 
 export type ActiveProxyAttemptSnapshot = {
@@ -1008,6 +1045,13 @@ export type ActiveProxyAttemptEvent = {
   sequence: number;
   action: "started" | "finished";
   attempt: ActiveProxyAttempt;
+  charge?: RecordedCharge | null;
+};
+
+export type RouteProxyAccountBalance = {
+  remaining: number | null;
+  unit: string;
+  unlimited: boolean;
 };
 
 export type RouteProxyAccountSummary = {
@@ -1019,6 +1063,7 @@ export type RouteProxyAccountSummary = {
   status: string;
   max_concurrency: number;
   active_request_count: number;
+  balance?: RouteProxyAccountBalance | null;
 };
 
 export type RouteProxyLiveLogEntry = {

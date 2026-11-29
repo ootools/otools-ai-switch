@@ -79,11 +79,7 @@ pub fn build_outbound_http_client_with_proxy(
     timeout: Option<Duration>,
     proxy_url: &str,
 ) -> Result<Client, String> {
-    build_outbound_http_client_inner(
-        OutboundTimeouts::total_only(timeout),
-        None,
-        Some(proxy_url),
-    )
+    build_outbound_http_client_inner(OutboundTimeouts::total_only(timeout), None, Some(proxy_url))
 }
 
 /// Like [`build_outbound_http_client`], but takes the full set of deadlines.
@@ -148,7 +144,10 @@ fn build_outbound_http_client_inner(
             .map_err(|error| format!("Could not use account proxy: {error}"))?;
         builder = builder.proxy(proxy);
     } else if let Some(proxy_url) = crate::services::proxy_service::configured_proxy() {
-        builder = builder.no_proxy().proxy(Proxy::all(proxy_url).map_err(|error| format!("Could not use configured proxy: {error}"))?);
+        builder = builder.no_proxy().proxy(
+            Proxy::all(proxy_url)
+                .map_err(|error| format!("Could not use configured proxy: {error}"))?,
+        );
     } else if let Some((proxy_url, no_proxy)) = detect_windows_wininet_proxy() {
         match Proxy::all(proxy_url) {
             Ok(mut proxy) => {

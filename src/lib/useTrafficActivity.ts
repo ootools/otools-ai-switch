@@ -7,6 +7,7 @@ import { applyTrafficEvent, applyTrafficSnapshot } from "./trafficState";
 export function useTrafficActivity() {
   const [snapshot, setSnapshot] = useState<ActiveProxyAttemptSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [recentFinishes, setRecentFinishes] = useState<Array<{ event: ActiveProxyAttemptEvent; receivedAt: number }>>([]);
   const [refreshToken, setRefreshToken] = useState(0);
 
   useEffect(() => {
@@ -16,6 +17,11 @@ export function useTrafficActivity() {
     let pending = false;
     let buffered: ActiveProxyAttemptEvent[] = [];
     const retiredEpochs = new Set<string>();
+    const rememberFinish = (event: ActiveProxyAttemptEvent) => {
+      if (event.action !== "finished") return;
+      setRecentFinishes((rows) => [...rows.filter((row) => row.event.epoch !== event.epoch || row.event.sequence !== event.sequence),
+        { event, receivedAt: Date.now() }].slice(-32));
+    };
 
     const publish = (next: ActiveProxyAttemptSnapshot) => {
       if (disposed) return;
@@ -42,6 +48,7 @@ export function useTrafficActivity() {
             buffered.push(event);
           } else if (result.state) {
             next = result.state;
+            if (result.accepted) rememberFinish(event);
           }
         }
         publish(next);
@@ -70,6 +77,7 @@ export function useTrafficActivity() {
         void refresh();
       } else if (result.state) {
         publish(result.state);
+        if (result.accepted) rememberFinish(event);
       }
     };
 
@@ -101,5 +109,5 @@ export function useTrafficActivity() {
     };
   }, [refreshToken]);
 
-  return { snapshot, error, refresh: () => setRefreshToken((current) => current + 1) };
+  return { snapshot, error, recentFinishes, refresh: () => setRefreshToken((current) => current + 1) };
 }

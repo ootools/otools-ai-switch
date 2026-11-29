@@ -148,7 +148,9 @@ impl PiiDownloadManager {
         tokio::fs::create_dir_all(&paths.onnxruntime_dir).await?;
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.progress = DownloadProgress::default();
-        inner.emitter.emit(DOWNLOAD_STATUS_EVENT, &inner.progress.clone());
+        inner
+            .emitter
+            .emit(DOWNLOAD_STATUS_EVENT, &inner.progress.clone());
         Ok(())
     }
 
@@ -157,7 +159,11 @@ impl PiiDownloadManager {
     pub fn start(&self, mirror: Option<String>) -> Result<(), AppError> {
         let (paths, emitter) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if inner.handle.as_ref().is_some_and(|handle| !handle.is_finished()) {
+            if inner
+                .handle
+                .as_ref()
+                .is_some_and(|handle| !handle.is_finished())
+            {
                 return Err(AppError::Validation {
                     code: "validation.pii_model_download_busy",
                     message: "A model download is already running".to_string(),
@@ -200,7 +206,11 @@ impl PiiDownloadManager {
                 error: result.err(),
             };
             emitter.emit(DOWNLOAD_STATUS_EVENT, &progress);
-            if let Ok(mut inner) = MANAGER.get_or_init(PiiDownloadManager::default).inner.lock() {
+            if let Ok(mut inner) = MANAGER
+                .get_or_init(PiiDownloadManager::default)
+                .inner
+                .lock()
+            {
                 inner.progress = progress;
                 inner.handle = None;
             }
@@ -355,10 +365,15 @@ async fn download_one(
 
     let mut hasher = Sha256::new();
     if append && resume_from > 0 {
-        let bytes = tokio::fs::read(&part).await.map_err(|error| error.to_string())?;
+        let bytes = tokio::fs::read(&part)
+            .await
+            .map_err(|error| error.to_string())?;
         hasher.update(&bytes);
     }
-    let total = response.content_length().unwrap_or(artifact.size.saturating_sub(resume_from)) + resume_from;
+    let total = response
+        .content_length()
+        .unwrap_or(artifact.size.saturating_sub(resume_from))
+        + resume_from;
     let mut done = resume_from;
     let mut stream = response.bytes_stream();
     let mut last_emit = std::time::Instant::now();
@@ -382,7 +397,11 @@ async fn download_one(
                     artifact: artifact.name.to_string(),
                     completed: done,
                     total,
-                    percent: if total == 0 { 0.0 } else { done as f64 * 100.0 / total as f64 },
+                    percent: if total == 0 {
+                        0.0
+                    } else {
+                        done as f64 * 100.0 / total as f64
+                    },
                     error: None,
                 },
             );
@@ -394,7 +413,9 @@ async fn download_one(
     drop(file);
 
     let digest = format!("{:x}", hasher.finalize());
-    let meta = tokio::fs::metadata(&part).await.map_err(|error| error.to_string())?;
+    let meta = tokio::fs::metadata(&part)
+        .await
+        .map_err(|error| error.to_string())?;
     if meta.len() != artifact.size || digest != artifact.sha256 {
         let _ = tokio::fs::remove_file(&part).await;
         return Err(format!(
@@ -428,7 +449,9 @@ fn extract_runtime(archive: &Path, target: &Path) -> Result<(), String> {
                 continue;
             }
             let mut bytes = Vec::new();
-            entry.read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+            entry
+                .read_to_end(&mut bytes)
+                .map_err(|error| error.to_string())?;
             std::fs::write(target.join(file_name), bytes).map_err(|error| error.to_string())?;
         }
     } else {
@@ -437,7 +460,10 @@ fn extract_runtime(archive: &Path, target: &Path) -> Result<(), String> {
         let mut tar = tar::Archive::new(decoder);
         for entry in tar.entries().map_err(|error| error.to_string())? {
             let mut entry = entry.map_err(|error| error.to_string())?;
-            let name = entry.path().map_err(|error| error.to_string())?.to_path_buf();
+            let name = entry
+                .path()
+                .map_err(|error| error.to_string())?
+                .to_path_buf();
             let file_name = name
                 .file_name()
                 .and_then(|value| value.to_str())
@@ -446,7 +472,9 @@ fn extract_runtime(archive: &Path, target: &Path) -> Result<(), String> {
                 continue;
             }
             let mut bytes = Vec::new();
-            entry.read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+            entry
+                .read_to_end(&mut bytes)
+                .map_err(|error| error.to_string())?;
             std::fs::write(target.join(file_name), bytes).map_err(|error| error.to_string())?;
         }
     }

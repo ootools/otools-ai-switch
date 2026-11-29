@@ -280,14 +280,18 @@ pub fn scan_session_usage(window: TimeWindow) -> SessionUsageStats {
     let mut seen_dedup_keys = HashSet::new();
 
     for (root, provider) in scan_roots() {
-        if crate::runtime::is_cancelled() { break; }
+        if crate::runtime::is_cancelled() {
+            break;
+        }
         if !root.exists() {
             continue;
         }
         let files = collect_files(&root, &mut truncated);
         scanned += files.len() as i64;
         for path in files {
-            if crate::runtime::is_cancelled() { break; }
+            if crate::runtime::is_cancelled() {
+                break;
+            }
             let parsed = parsed_file(&path, provider);
             accumulator.absorb(&parsed, window, &mut seen_dedup_keys);
         }
@@ -328,17 +332,23 @@ pub fn collect_session_entries(window: TimeWindow) -> (Vec<SessionUsageEntry>, i
     let mut seen_dedup_keys = HashSet::new();
 
     for (root, provider) in scan_roots() {
-        if crate::runtime::is_cancelled() { break; }
+        if crate::runtime::is_cancelled() {
+            break;
+        }
         if !root.exists() {
             continue;
         }
         let files = collect_files(&root, &mut truncated);
         scanned += files.len() as i64;
         for path in files {
-            if crate::runtime::is_cancelled() { break; }
+            if crate::runtime::is_cancelled() {
+                break;
+            }
             let parsed = parsed_file(&path, provider);
             for entry in &parsed.entries {
-                if crate::runtime::is_cancelled() { break; }
+                if crate::runtime::is_cancelled() {
+                    break;
+                }
                 if !window.contains(entry.timestamp_ms) {
                     continue;
                 }
@@ -404,7 +414,9 @@ impl Accumulator {
         seen_dedup_keys: &mut HashSet<String>,
     ) {
         for entry in &parsed.entries {
-            if crate::runtime::is_cancelled() { break; }
+            if crate::runtime::is_cancelled() {
+                break;
+            }
             if !window.contains(entry.timestamp_ms) {
                 continue;
             }
@@ -441,7 +453,9 @@ impl Accumulator {
         let mut by_model = Vec::with_capacity(self.by_model.len());
 
         for ((provider, model), model_totals) in self.by_model {
-            if crate::runtime::is_cancelled() { break; }
+            if crate::runtime::is_cancelled() {
+                break;
+            }
             totals.add(&model_totals);
             provider_totals
                 .entry(provider.clone())
@@ -514,7 +528,9 @@ fn parse_claude_file(path: &Path) -> ParsedFile {
 
     let mut entries = Vec::new();
     for line in lines {
-        if crate::runtime::is_cancelled() { break; }
+        if crate::runtime::is_cancelled() {
+            break;
+        }
         // Transcripts are dominated by user turns and tool results that carry no
         // usage. A substring check is far cheaper than parsing every line, and
         // these files run to gigabytes.
@@ -599,7 +615,9 @@ fn parse_codex_file(path: &Path) -> ParsedFile {
     let mut replaying_parent = false;
 
     for (index, line) in lines.enumerate() {
-        if crate::runtime::is_cancelled() { break; }
+        if crate::runtime::is_cancelled() {
+            break;
+        }
         if index == 0 {
             replaying_parent = replays_parent_history(&line);
         }
@@ -702,12 +720,7 @@ fn parse_codex_file(path: &Path) -> ParsedFile {
             let timestamp_ms = entry_timestamp_ms(&entry);
             entries.push(Some(UsageEntry {
                 provider: "codex",
-                dedup_key: codex_dedup_key(
-                    Some(&record.id),
-                    &entry_model,
-                    &usage,
-                    timestamp_ms,
-                ),
+                dedup_key: codex_dedup_key(Some(&record.id), &entry_model, &usage, timestamp_ms),
                 response_id: Some(record.id),
                 model: entry_model,
                 timestamp_ms,

@@ -193,7 +193,10 @@ fn parse_cpa_object(object: &Map<String, Value>) -> Result<ParsedOfficialCredent
     if platform == "claude" {
         for (field, aliases) in [
             ("scopes", &["scopes"][..]),
-            ("subscription_type", &["subscription_type", "subscriptionType"][..]),
+            (
+                "subscription_type",
+                &["subscription_type", "subscriptionType"][..],
+            ),
             ("rate_limit_tier", &["rate_limit_tier", "rateLimitTier"][..]),
             ("client_id", &["client_id", "clientId"][..]),
         ] {
@@ -241,9 +244,7 @@ fn parse_cpa_object(object: &Map<String, Value>) -> Result<ParsedOfficialCredent
     })
 }
 
-fn parse_cpa_accounts_wrapper(
-    accounts: &Value,
-) -> Result<Vec<ParsedOfficialCredential>, AppError> {
+fn parse_cpa_accounts_wrapper(accounts: &Value) -> Result<Vec<ParsedOfficialCredential>, AppError> {
     let accounts = accounts.as_array().ok_or_else(|| {
         validation_error(
             "validation.cpa_accounts_array",
@@ -476,7 +477,10 @@ mod tests {
         let parsed = parse_cpa_text(text).unwrap();
         assert_eq!(parsed.len(), 3);
         assert_eq!(
-            parsed.iter().map(|item| item.platform.as_str()).collect::<Vec<_>>(),
+            parsed
+                .iter()
+                .map(|item| item.platform.as_str())
+                .collect::<Vec<_>>(),
             vec!["claude", "codex", "grok"]
         );
     }

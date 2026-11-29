@@ -42,12 +42,8 @@ impl PrivacyRules {
         let Ok(Value::Object(object)) = serde_json::from_str::<Value>(value) else {
             return Self::default();
         };
-        let flag = |key: &str, default: bool| {
-            object
-                .get(key)
-                .and_then(Value::as_bool)
-                .unwrap_or(default)
-        };
+        let flag =
+            |key: &str, default: bool| object.get(key).and_then(Value::as_bool).unwrap_or(default);
         let custom_words = object
             .get("custom_words")
             .and_then(Value::as_array)
@@ -81,7 +77,10 @@ pub struct PrivacyMaskAuditRow {
 
 /// Read the newest audit rows, newest first. Placeholders only: no original
 /// values are stored, so this endpoint cannot leak a secret.
-pub async fn privacy_mask_insights(pool: &SqlitePool, limit: i64) -> Result<Vec<PrivacyMaskAuditRow>, crate::error::AppError> {
+pub async fn privacy_mask_insights(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<Vec<PrivacyMaskAuditRow>, crate::error::AppError> {
     let rows = sqlx::query_as::<_, PrivacyMaskAuditRow>(
         "SELECT occurred_at, platform, rule_kind, placeholder, direction, char_length, prefix
          FROM privacy_mask_audit ORDER BY occurred_at DESC, rowid DESC LIMIT ?",
@@ -171,7 +170,11 @@ pub fn mask_text(text: &str, rules: &PrivacyRules) -> String {
 }
 
 /// Same as [`mask_text`] but keeps the placeholder -> original map.
-pub fn mask_text_with_records(text: &str, rules: &PrivacyRules, records: &mut MaskRecords) -> String {
+pub fn mask_text_with_records(
+    text: &str,
+    rules: &PrivacyRules,
+    records: &mut MaskRecords,
+) -> String {
     if text.is_empty() {
         return String::new();
     }
@@ -346,7 +349,11 @@ fn collect_json_strings_inner(value: Value, path: &str, out: &mut Vec<(String, S
         }
         Value::Object(entries) => {
             for (key, item) in entries {
-                collect_json_strings_inner(item, &format!("{path}/{}", json_pointer_segment(&key)), out);
+                collect_json_strings_inner(
+                    item,
+                    &format!("{path}/{}", json_pointer_segment(&key)),
+                    out,
+                );
             }
         }
         _ => {}
@@ -369,7 +376,10 @@ pub fn restore_placeholders(text: &str, records: &MaskRecords) -> String {
 }
 
 /// Mask every string value in a JSON request document.
-pub fn mask_body(body: &[u8], rules: &PrivacyRules) -> Result<(Vec<u8>, MaskRecords), serde_json::Error> {
+pub fn mask_body(
+    body: &[u8],
+    rules: &PrivacyRules,
+) -> Result<(Vec<u8>, MaskRecords), serde_json::Error> {
     let value: Value = serde_json::from_slice(body)?;
     let mut records = HashMap::new();
     let masked = mask_value(value, rules, &mut records);
@@ -436,7 +446,10 @@ mod tests {
         let value: Value = serde_json::from_slice(&masked).expect("json");
         assert_eq!(value["model"], "m");
         assert_eq!(value["stream"], true);
-        assert!(!value["messages"][0]["content"].as_str().unwrap().contains("sk-abcdefghijklmnop"));
+        assert!(!value["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("sk-abcdefghijklmnop"));
         assert_eq!(records.len(), 1);
     }
 

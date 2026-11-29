@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
+import { createPortal } from "react-dom";
 import { AccountSourceFilterBar } from "../components/accounts/AccountSourceFilterBar";
 import { ModalityAccessPanel, type MediaModality } from "../components/accounts/ModalityAccessPanel";
 import { NativeErrorNotice, formatApiError } from "../components/accounts/NativeErrorNotice";
@@ -32,6 +33,7 @@ import {
   Plug,
   Plus,
   RefreshCw,
+  Search,
   Route as RouteIcon,
   ScanText,
   ScrollText,
@@ -2614,7 +2616,7 @@ function ModelMappingsEditor({
   // The fixed role slots therefore key off interface_format instead.
   const isClaude = !mediaMapping && (platform === "claude" || interfaceFormat === "anthropic");
   const showMappingTabs = isClaude && !mediaMapping;
-  const [mappingTab, setMappingTab] = useState<MappingTab>("claude");
+  const [mappingTab, setMappingTab] = useState<MappingTab>("general");
   // Context and reasoning settings belong only to the general text model list.
   const isCodex = !mediaMapping && platform === "codex";
   const templateValues = new Set<string>(claudeRoleTemplates.map((template) => template.value));
@@ -2681,6 +2683,12 @@ function ModelMappingsEditor({
 
   const showGeneralRows = !showMappingTabs || mappingTab === "general";
   const showClaudeRows = !showMappingTabs || mappingTab === "claude";
+  const useClaudeRoleEditor = showMappingTabs && mappingTab === "claude";
+  const visibleRows = rows
+    .map((mapping, index) => ({ mapping, index }))
+    .filter(({ mapping }) => !showMappingTabs || (useClaudeRoleEditor
+      ? isClaudeRoleMapping(mapping)
+      : !isClaudeRoleMapping(mapping)));
   const visibleConfiguredCount = rows.filter(
     (mapping) =>
       mapping.from.trim() &&
@@ -2773,28 +2781,18 @@ function ModelMappingsEditor({
       ) : null}
 
       <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50/70 p-2">
-        {rows.filter((mapping) =>
-          showMappingTabs
-            ? mappingTab === "claude"
-              ? isClaudeRoleMapping(mapping)
-              : !isClaudeRoleMapping(mapping)
-            : true,
-        ).length === 0 ? (
+        {visibleRows.length === 0 ? (
           <div className="rounded-lg border border-dashed border-stone-200 bg-white px-3 py-3 text-[12px] font-medium text-stone-500">
             {showMappingTabs && mappingTab === "claude"
               ? "尚无 ClaudeCode 专用映射。四个 /model 角色 + Subagent + 兜底槽位会在保存时一并写入。"
               : "暂无模型映射。需要改写上游模型时或者该上游模型有限时再新增。"}
           </div>
         ) : (
-          rows.map((mapping, index) => {
-            // Split the single shared array into two views. The index stays the
-            // index into `rows`, so updateRow/removeRow keep addressing the
-            // correct row in the full array — the other tab's rows are never
-            // touched, which is why the two tabs cannot overwrite each other.
-            if (showMappingTabs && isClaudeRoleMapping(mapping) && !showClaudeRows) return null;
-            if (showMappingTabs && !isClaudeRoleMapping(mapping) && !showGeneralRows) return null;
-            const isTemplateRow = isClaude && isClaudeTemplateSource(mapping.from);
-            const roleTemplate = isClaude
+          visibleRows.map(({ mapping, index }, displayIndex) => {
+            // Keep mutations addressed to the full model list while numbering
+            // each tab from one, matching the original generic mapping editor.
+            const isTemplateRow = useClaudeRoleEditor && isClaudeTemplateSource(mapping.from);
+            const roleTemplate = useClaudeRoleEditor
               ? claudeRoleTemplates.find((template) => template.value === mapping.from.trim())
               : undefined;
             // Only the /model-menu roles get a display name and a 1M flag; the
@@ -2807,15 +2805,15 @@ function ModelMappingsEditor({
             const rowControls = (
               <div
                 className={`grid gap-2 sm:items-center ${
-                  isClaude
+                  useClaudeRoleEditor
                     ? "sm:grid-cols-[0.7fr_minmax(0,1fr)_auto_minmax(0,1fr)_auto_auto]"
                     : "sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto]"
                 }`}
               >
-                {isClaude ? (
+                {useClaudeRoleEditor ? (
                   <>
                     <input
-                      aria-label={`显示名称 ${index + 1}`}
+                      aria-label={`显示名称 ${displayIndex + 1}`}
                       className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-[13px] text-stone-900 outline-none motion-control focus:border-blue-400 focus:ring-2 focus:ring-blue-100 disabled:bg-stone-100 disabled:text-stone-500"
                       disabled={!editableLabel}
                       onChange={(event) => updateRow(index, { label: event.target.value })}
@@ -2823,7 +2821,7 @@ function ModelMappingsEditor({
                       value={editableLabel ? mapping.label ?? "" : ""}
                     />
                     <select
-                      aria-label={`请求模型 ${index + 1}`}
+                      aria-label={`请求模型 ${displayIndex + 1}`}
                       className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-[13px] text-stone-900 outline-none motion-control focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
                       disabled={isTemplateRow}
                       onChange={(event) => updateRow(index, { from: event.target.value })}
@@ -2839,7 +2837,7 @@ function ModelMappingsEditor({
                   </>
                 ) : (
                   <input
-                    aria-label={`请求模型 ${index + 1}`}
+                    aria-label={`请求模型 ${displayIndex + 1}`}
                     className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-[13px] text-stone-900 outline-none motion-control focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
                     list={modelListId}
                     onChange={(event) => updateRow(index, { from: event.target.value })}
@@ -2849,18 +2847,18 @@ function ModelMappingsEditor({
                 )}
                 <ArrowRight className="hidden h-4 w-4 text-stone-400 sm:block" />
                 <input
-                  aria-label={`上游模型 ${index + 1}`}
+                  aria-label={`上游模型 ${displayIndex + 1}`}
                   className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-[13px] text-stone-900 outline-none motion-control focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
                   list={modelListId}
                   onChange={(event) => updateRow(index, { to: event.target.value })}
                   placeholder={capabilityFilter === IMAGE_CAPABILITY ? "例如：gpt-image-1 / gemini-2.5-flash-image / doubao-seedream" : "例如：gpt-4o"}
                   value={mapping.to}
                 />
-                {isClaude ? (
+                {useClaudeRoleEditor ? (
                   supportsOneM ? (
                     <label className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-white px-2.5 text-[12px] font-semibold text-stone-600">
                       <input
-                        aria-label={`声明支持 1M ${index + 1}`}
+                        aria-label={`声明支持 1M ${displayIndex + 1}`}
                         checked={mapping.supports_1m === true}
                         className="h-3.5 w-3.5 accent-blue-600"
                         onChange={(event) =>
@@ -2877,7 +2875,7 @@ function ModelMappingsEditor({
                   )
                 ) : null}
                 <button
-                  aria-label={`删除模型映射 ${index + 1}`}
+                  aria-label={`删除模型映射 ${displayIndex + 1}`}
                   className="grid h-9 w-9 place-items-center rounded-xl border border-stone-200 bg-white text-stone-500 motion-control hover:bg-red-50 hover:text-red-700"
                   onClick={() => removeRow(index)}
                   type="button"
@@ -3641,6 +3639,11 @@ export function AccountsScreen({
   const [selectedAccountIds, setSelectedAccountIds] = useState<Set<string>>(() => new Set());
   const [batchStatus, setBatchStatus] = useState<AccountStatus | "">("");
   const [accountFilters, setAccountFilters] = useState<string[]>([]);
+  const [accountSearchText, setAccountSearchText] = useState("");
+  const [accountSearchOpen, setAccountSearchOpen] = useState(false);
+  const accountSearchRef = useRef<HTMLInputElement>(null);
+  const accountSearchToggleRef = useRef<HTMLButtonElement>(null);
+  const accountKeyword = accountSearchText.trim();
   const [accountKindFilter, setAccountKindFilter] = useState<"official" | "api" | "">("");
   const [accountProviderFilter, setAccountProviderFilter] = useState("");
   const effectiveKindFilter = mediaView ? "api" : accountKindFilter || null;
@@ -3953,6 +3956,8 @@ export function AccountsScreen({
 
   useEffect(() => {
     setAccountFilters([]);
+    setAccountSearchText("");
+    setAccountSearchOpen(false);
     setAccountPage(1);
     setAccountView("in_pool");
     setAccountFilterMenuOpen(false);
@@ -3964,6 +3969,10 @@ export function AccountsScreen({
     // would submit ids that belong to the platform the user just left.
     setExternalSelectedIds(new Set());
   }, [activePlatform]);
+
+  useEffect(() => {
+    if (accountSearchOpen) accountSearchRef.current?.focus();
+  }, [accountSearchOpen]);
 
   useEffect(() => () => {
     if (accountEdgeTimerRef.current != null) window.clearTimeout(accountEdgeTimerRef.current);
@@ -4093,6 +4102,7 @@ export function AccountsScreen({
       accountPage,
       accountPageSize,
       accountFilters,
+      accountKeyword,
       capabilityFilter ?? null,
       effectiveKindFilter,
       accountProviderFilter,
@@ -4104,6 +4114,7 @@ export function AccountsScreen({
           page: accountPage,
           page_size: accountPageSize,
           filters: accountFilters,
+          keyword: accountKeyword || null,
           pool_scope: accountScope,
           group_id: accountGroupId,
           capability: capabilityFilter ?? null,
@@ -4132,9 +4143,19 @@ export function AccountsScreen({
         (!effectiveKindFilter || item.kind === effectiveKindFilter)
         && (!accountProviderFilter || accountProvider(item) === accountProviderFilter),
       );
-      const filtered = accountFilters.length
-        ? sourceMatched.filter((item) => accountFilters.includes(credentialBatchFilterKey(item)))
+      const normalizedKeyword = accountKeyword.toLocaleLowerCase();
+      const keywordMatched = normalizedKeyword
+        ? sourceMatched.filter((item) => [
+            item.display_name,
+            item.email,
+            accountProvider(item),
+            accountProviderLabel(accountProvider(item)),
+            item.batch_name,
+          ].some((value) => value?.toLocaleLowerCase().includes(normalizedKeyword)))
         : sourceMatched;
+      const filtered = accountFilters.length
+        ? keywordMatched.filter((item) => accountFilters.includes(credentialBatchFilterKey(item)))
+        : keywordMatched;
       const start = (accountPage - 1) * accountPageSize;
       return {
         items: filtered.slice(start, start + accountPageSize),
@@ -6145,6 +6166,7 @@ export function AccountsScreen({
       previous_account_id: neighbors.previousAccountId,
       next_account_id: neighbors.nextAccountId,
       filters: accountFilters,
+      ...(accountKeyword ? { keyword: accountKeyword } : {}),
       pool_scope: accountScope,
       page_size: accountPageSize,
       capability: capabilityFilter ?? null,
@@ -6685,8 +6707,209 @@ export function AccountsScreen({
     }
   };
 
+  const floatingOperationNotices = createPortal(
+    <div
+      className="pointer-events-none fixed left-3 right-3 top-3 z-[90] flex max-h-[calc(100dvh-1.5rem)] flex-col items-end gap-2 overflow-y-auto sm:left-auto sm:right-4 sm:w-[min(42rem,calc(100vw-2rem))]"
+      data-testid="floating-operation-notices"
+    >
+      {!vectorView ? (
+        <>
+        {/* The dialog stays open on failure and shows this same sentence, so
+            rendering it here too would duplicate it on screen. */}
+        {directModeMessage ? (
+          <div className="pointer-events-auto flex w-full max-w-xl items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-950 shadow-lg" role="status">
+            <p>{directModeMessage}</p>
+            <DismissButton ariaLabel="关闭直连提示" onClick={() => setDirectModeMessage(null)} />
+          </div>
+        ) : null}
+        {directModeError && !pendingDirectCredential ? (
+          <div className="pointer-events-auto flex w-full max-w-xl items-start justify-between gap-3 rounded-xl bg-red-50 px-3 py-2 text-[12px] text-red-700 shadow-lg" role="alert">
+            <p>{directModeError}</p>
+            <DismissButton ariaLabel="关闭直连错误" onClick={() => setDirectModeError(null)} />
+          </div>
+        ) : null}
+        {modelTestMutation.isPending ? (
+          <div
+            aria-label="真实生成测试进行中"
+            aria-live="polite"
+            className="pointer-events-auto w-full max-w-xl rounded-xl border border-sky-200 bg-sky-50 px-3 py-3 text-[12px] text-sky-950 shadow-lg"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="flex items-center gap-2 font-semibold">
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  真实生成测试：正在请求中...
+                </p>
+                <p className="mt-1 text-[11px] opacity-80">
+                  {(modelTestAccount?.display_name ?? "算力池路由")}
+                  {routeTestModel.trim() ? ` · 模型 ${routeTestModel.trim()}` : " · 默认测试模型"}
+                </p>
+                <p className="mt-1 text-[11px] text-sky-800/80">
+                  请求已发出，等待上游响应；完成后会显示在此区域。
+                </p>
+              </div>
+              <span className="shrink-0 rounded-full bg-white/80 px-2 py-0.5 font-mono text-[11px] text-sky-800">
+                pending
+              </span>
+            </div>
+          </div>
+        ) : null}
+        {modelTestOutcome ? (
+          <div
+            aria-label="真实生成测试结果"
+            className={`pointer-events-auto max-h-[calc(100dvh-2.5rem)] w-full max-w-2xl overflow-y-auto space-y-3 rounded-xl border px-3 py-2 text-[12px] shadow-lg ${
+              modelTestOutcome.success
+                ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+                : "border-red-200 bg-red-50 text-red-950"
+            }`}
+            onMouseEnter={() => setModelTestAutoClosePaused(true)}
+            onMouseLeave={() => setModelTestAutoClosePaused(false)}
+          >
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="font-semibold">
+                  真实生成测试：{modelTestOutcome.success ? "通过" : "失败"}
+                </p>
+                <p className="text-[11px] opacity-80">
+                  {modelTestOutcome.selected_account_name} · {interfaceFormatLabel(modelTestOutcome.interface_format)} · {modelTestTargetText(modelTestOutcome)}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <p className="font-mono text-[11px]">{modelTestStatusLine(modelTestOutcome)}</p>
+                {modelTestAutoCloseCountdown}
+                <DismissButton
+                  ariaLabel="关闭真实生成测试结果"
+                  onClick={closeModelTestOutcome}
+                />
+              </div>
+            </div>
+
+            {modelTestOutcome.response_text ? (
+              <div>
+                <p className="font-semibold">模型输出</p>
+                <p className="mt-1 rounded-lg bg-white/80 px-2 py-1 font-mono text-[11px] text-stone-800">
+                  {modelTestOutcome.response_text}
+                </p>
+              </div>
+            ) : null}
+
+            {modelTestOutcome.via_route_proxy ? (
+              <div
+                aria-label="算力池请求链路"
+                className="rounded-lg bg-white/80 px-2 py-2 text-[11px] text-stone-800"
+              >
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="font-semibold text-stone-700">算力池请求链路</p>
+                  {modelTestOutcome.route_proxy_trace_id ? (
+                    <p className="truncate font-mono text-[10px] text-stone-500">
+                      trace {modelTestOutcome.route_proxy_trace_id}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="mt-2 grid gap-2 lg:grid-cols-3">
+                  {modelTestRouteChainItems(modelTestOutcome).map((item) => (
+                    <div
+                      className="min-w-0 rounded-md border border-stone-200/80 bg-white px-2 py-1.5"
+                      key={item.label}
+                    >
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-stone-400">
+                        {item.label}
+                      </p>
+                      <p className="mt-0.5 truncate font-mono text-[11px] text-stone-800" title={item.value}>
+                        {item.value}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {modelTestOutcome.error_message ? (
+              <p className="rounded-lg bg-white/80 px-2 py-1 font-mono text-[11px] text-red-800">
+                {modelTestOutcome.error_message}
+              </p>
+            ) : null}
+
+            {looksLikeMissingScope(
+              modelTestOutcome.error_message,
+              modelTestOutcome.response_body,
+            ) ? (
+              <p
+                className="rounded-lg bg-amber-100/80 px-2 py-1.5 text-[11px] leading-5 text-amber-900"
+                data-testid="model-test-missing-scope-hint"
+              >
+                {MISSING_SCOPE_HINT}
+              </p>
+            ) : null}
+
+            <details className="rounded-lg bg-white/80 px-2 py-1">
+              <summary className="cursor-pointer font-semibold">查看输入输出</summary>
+              <div className="mt-2 grid gap-2 lg:grid-cols-2">
+                <div>
+                  <p className="mb-1 font-semibold text-stone-600">请求 JSON</p>
+                  <pre className="max-h-56 overflow-auto rounded-lg border border-stone-200 bg-white p-2 font-mono text-[11px] leading-relaxed text-stone-700">
+                    {prettyJsonOrText(modelTestOutcome.request_body_json)}
+                  </pre>
+                </div>
+                <div>
+                  <p className="mb-1 font-semibold text-stone-600">响应 Body</p>
+                  <pre className="max-h-56 overflow-auto rounded-lg border border-stone-200 bg-white p-2 font-mono text-[11px] leading-relaxed text-stone-700">
+                    {prettyJsonOrText(modelTestOutcome.response_body)}
+                  </pre>
+                </div>
+              </div>
+            </details>
+          </div>
+        ) : null}
+        {modelTestMutation.isError ? (
+          <div
+            className="pointer-events-auto flex w-full max-w-xl items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-800 shadow-lg"
+            onMouseEnter={() => setModelTestAutoClosePaused(true)}
+            onMouseLeave={() => setModelTestAutoClosePaused(false)}
+          >
+            <p>
+              真实生成测试失败：
+              {formatApiError(
+                modelTestMutation.error,
+                "请检查算力池账号和网络。",
+              )}
+            </p>
+            <div className="flex shrink-0 items-center gap-2">
+              {modelTestAutoCloseCountdown}
+              <DismissButton
+                ariaLabel="关闭真实生成测试错误"
+                onClick={closeModelTestOutcome}
+              />
+            </div>
+          </div>
+        ) : null}
+        </>
+      ) : null}
+          {quotaRefreshMessage && (
+            <div className="pointer-events-auto flex w-full max-w-xl items-start justify-between gap-3 rounded-xl bg-violet-50 px-3 py-2 text-[12px] font-medium text-violet-800 shadow-lg" data-testid="quota-refresh-toast">
+              <p>{quotaRefreshMessage}</p>
+              <DismissButton
+                ariaLabel="关闭额度刷新提示"
+                onClick={() => setQuotaRefreshMessage(null)}
+              />
+            </div>
+          )}
+          {relayBalanceMessage && (
+            <div className="pointer-events-auto flex w-full max-w-xl items-start justify-between gap-3 rounded-xl bg-teal-50 px-3 py-2 text-[12px] font-medium text-teal-800 shadow-lg">
+              <p>{relayBalanceMessage}</p>
+              <DismissButton
+                ariaLabel="关闭余额查询提示"
+                onClick={() => setRelayBalanceMessage(null)}
+              />
+            </div>
+          )}
+    </div>,
+    document.body,
+  );
+
   return (
     <section className="accounts-screen flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+      {floatingOperationNotices}
       <div
         className="account-workspace grid min-h-0 flex-1 overflow-hidden rounded-lg bg-transparent motion-layout duration-300 ease-out"
         data-testid="account-workspace"
@@ -6945,165 +7168,6 @@ export function AccountsScreen({
           <div className="m-3"><NativeErrorNotice title="读取 AI 服务状态失败" error={routeProxyQuery.error} retryLabel="重试读取服务状态" retrying={routeProxyQuery.isFetching} onRetry={() => void routeProxyQuery.refetch()} /></div>
         ) : null}
         {!vectorView ? <>
-        {/* The dialog stays open on failure and shows this same sentence, so
-            rendering it here too would duplicate it on screen. */}
-        {directModeMessage ? <p role="status" className="mx-4 mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-950">{directModeMessage}</p> : null}
-        {directModeError && !pendingDirectCredential ? <p role="alert" className="mx-4 mb-3 rounded-xl bg-red-50 px-3 py-2 text-[12px] text-red-700">{directModeError}</p> : null}
-        {modelTestMutation.isPending ? (
-          <div
-            aria-label="真实生成测试进行中"
-            aria-live="polite"
-            className="mx-4 mb-3 mt-3 rounded-xl border border-sky-200 bg-sky-50 px-3 py-3 text-[12px] text-sky-950"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="flex items-center gap-2 font-semibold">
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                  真实生成测试：正在请求中...
-                </p>
-                <p className="mt-1 text-[11px] opacity-80">
-                  {(modelTestAccount?.display_name ?? "算力池路由")}
-                  {routeTestModel.trim() ? ` · 模型 ${routeTestModel.trim()}` : " · 默认测试模型"}
-                </p>
-                <p className="mt-1 text-[11px] text-sky-800/80">
-                  请求已发出，等待上游响应；完成后会显示在此区域。
-                </p>
-              </div>
-              <span className="shrink-0 rounded-full bg-white/80 px-2 py-0.5 font-mono text-[11px] text-sky-800">
-                pending
-              </span>
-            </div>
-          </div>
-        ) : null}
-        {modelTestOutcome ? (
-          <div
-            aria-label="真实生成测试结果"
-            className={`mx-4 mb-3 mt-3 space-y-3 rounded-xl border px-3 py-2 text-[12px] ${
-              modelTestOutcome.success
-                ? "border-emerald-200 bg-emerald-50 text-emerald-950"
-                : "border-red-200 bg-red-50 text-red-950"
-            }`}
-            onMouseEnter={() => setModelTestAutoClosePaused(true)}
-            onMouseLeave={() => setModelTestAutoClosePaused(false)}
-          >
-            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="font-semibold">
-                  真实生成测试：{modelTestOutcome.success ? "通过" : "失败"}
-                </p>
-                <p className="text-[11px] opacity-80">
-                  {modelTestOutcome.selected_account_name} · {interfaceFormatLabel(modelTestOutcome.interface_format)} · {modelTestTargetText(modelTestOutcome)}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <p className="font-mono text-[11px]">{modelTestStatusLine(modelTestOutcome)}</p>
-                {modelTestAutoCloseCountdown}
-                <DismissButton
-                  ariaLabel="关闭真实生成测试结果"
-                  onClick={closeModelTestOutcome}
-                />
-              </div>
-            </div>
-
-            {modelTestOutcome.response_text ? (
-              <div>
-                <p className="font-semibold">模型输出</p>
-                <p className="mt-1 rounded-lg bg-white/80 px-2 py-1 font-mono text-[11px] text-stone-800">
-                  {modelTestOutcome.response_text}
-                </p>
-              </div>
-            ) : null}
-
-            {modelTestOutcome.via_route_proxy ? (
-              <div
-                aria-label="算力池请求链路"
-                className="rounded-lg bg-white/80 px-2 py-2 text-[11px] text-stone-800"
-              >
-                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="font-semibold text-stone-700">算力池请求链路</p>
-                  {modelTestOutcome.route_proxy_trace_id ? (
-                    <p className="truncate font-mono text-[10px] text-stone-500">
-                      trace {modelTestOutcome.route_proxy_trace_id}
-                    </p>
-                  ) : null}
-                </div>
-                <div className="mt-2 grid gap-2 lg:grid-cols-3">
-                  {modelTestRouteChainItems(modelTestOutcome).map((item) => (
-                    <div
-                      className="min-w-0 rounded-md border border-stone-200/80 bg-white px-2 py-1.5"
-                      key={item.label}
-                    >
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-stone-400">
-                        {item.label}
-                      </p>
-                      <p className="mt-0.5 truncate font-mono text-[11px] text-stone-800" title={item.value}>
-                        {item.value}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-
-            {modelTestOutcome.error_message ? (
-              <p className="rounded-lg bg-white/80 px-2 py-1 font-mono text-[11px] text-red-800">
-                {modelTestOutcome.error_message}
-              </p>
-            ) : null}
-
-            {looksLikeMissingScope(
-              modelTestOutcome.error_message,
-              modelTestOutcome.response_body,
-            ) ? (
-              <p
-                className="rounded-lg bg-amber-100/80 px-2 py-1.5 text-[11px] leading-5 text-amber-900"
-                data-testid="model-test-missing-scope-hint"
-              >
-                {MISSING_SCOPE_HINT}
-              </p>
-            ) : null}
-
-            <details className="rounded-lg bg-white/80 px-2 py-1">
-              <summary className="cursor-pointer font-semibold">查看输入输出</summary>
-              <div className="mt-2 grid gap-2 lg:grid-cols-2">
-                <div>
-                  <p className="mb-1 font-semibold text-stone-600">请求 JSON</p>
-                  <pre className="max-h-56 overflow-auto rounded-lg border border-stone-200 bg-white p-2 font-mono text-[11px] leading-relaxed text-stone-700">
-                    {prettyJsonOrText(modelTestOutcome.request_body_json)}
-                  </pre>
-                </div>
-                <div>
-                  <p className="mb-1 font-semibold text-stone-600">响应 Body</p>
-                  <pre className="max-h-56 overflow-auto rounded-lg border border-stone-200 bg-white p-2 font-mono text-[11px] leading-relaxed text-stone-700">
-                    {prettyJsonOrText(modelTestOutcome.response_body)}
-                  </pre>
-                </div>
-              </div>
-            </details>
-          </div>
-        ) : null}
-        {modelTestMutation.isError ? (
-          <div
-            className="mx-4 mb-3 flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-800"
-            onMouseEnter={() => setModelTestAutoClosePaused(true)}
-            onMouseLeave={() => setModelTestAutoClosePaused(false)}
-          >
-            <p>
-              真实生成测试失败：
-              {formatApiError(
-                modelTestMutation.error,
-                "请检查算力池账号和网络。",
-              )}
-            </p>
-            <div className="flex shrink-0 items-center gap-2">
-              {modelTestAutoCloseCountdown}
-              <DismissButton
-                ariaLabel="关闭真实生成测试错误"
-                onClick={closeModelTestOutcome}
-              />
-            </div>
-          </div>
-        ) : null}
       <>
           <motion.div
             key={accountView}
@@ -7221,6 +7285,56 @@ export function AccountsScreen({
                     )}
                 </MotionMenu>
               </div>
+              {!vectorView ? (
+                <div aria-label="账号关键词搜索" className="flex shrink-0 items-center gap-1" role="group">
+                  <div
+                    className={`overflow-hidden motion-safe:transition-[width,opacity] motion-safe:duration-200 motion-safe:ease-out ${accountSearchOpen ? "w-44 opacity-100 sm:w-52" : "w-0 opacity-0"}`}
+                  >
+                    {accountSearchOpen ? (
+                      <input
+                        aria-label="账号关键词"
+                        className="h-8 w-full rounded-md border border-stone-300 bg-white px-2 text-[12px] text-stone-800 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                        onChange={(event) => {
+                          setAccountSearchText(event.target.value);
+                          setAccountPage(1);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") {
+                            event.preventDefault();
+                            setAccountSearchText("");
+                            setAccountPage(1);
+                            setAccountSearchOpen(false);
+                            accountSearchToggleRef.current?.focus();
+                          }
+                        }}
+                        placeholder="名称、邮箱、供应商或批次"
+                        ref={accountSearchRef}
+                        type="search"
+                        value={accountSearchText}
+                      />
+                    ) : null}
+                  </div>
+                  <button
+                    aria-expanded={accountSearchOpen}
+                    aria-label={accountSearchOpen ? "关闭搜索" : "搜索账号"}
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-stone-300 bg-white text-stone-600 motion-control hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-200"
+                    onClick={() => {
+                      if (accountSearchOpen) {
+                        setAccountSearchOpen(false);
+                        setAccountSearchText("");
+                        setAccountPage(1);
+                      } else {
+                        setAccountSearchOpen(true);
+                      }
+                    }}
+                    ref={accountSearchToggleRef}
+                    title={accountSearchOpen ? "关闭搜索" : "搜索账号"}
+                    type="button"
+                  >
+                    {accountSearchOpen ? <X aria-hidden="true" className="h-3.5 w-3.5" /> : <Search aria-hidden="true" className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+              ) : null}
               </div>
             </div>
           </div>
@@ -7334,24 +7448,6 @@ export function AccountsScreen({
               </div>}
             </div>
           )}
-          {quotaRefreshMessage && (
-            <div className="flex items-start justify-between gap-3 rounded-xl bg-violet-50 px-3 py-2 text-[12px] font-medium text-violet-800">
-              <p>{quotaRefreshMessage}</p>
-              <DismissButton
-                ariaLabel="关闭额度刷新提示"
-                onClick={() => setQuotaRefreshMessage(null)}
-              />
-            </div>
-          )}
-          {relayBalanceMessage && (
-            <div className="flex items-start justify-between gap-3 rounded-xl bg-teal-50 px-3 py-2 text-[12px] font-medium text-teal-800">
-              <p>{relayBalanceMessage}</p>
-              <DismissButton
-                ariaLabel="关闭余额查询提示"
-                onClick={() => setRelayBalanceMessage(null)}
-              />
-            </div>
-          )}
           {credentialsQuery.isLoading && <p className="rounded-xl bg-stone-50 p-4 text-sm text-stone-500">正在加载账号...</p>}
           {credentialsQuery.error ? <NativeErrorNotice title="账号加载失败" error={credentialsQuery.error} retryLabel="重试加载账号" retrying={credentialsQuery.isFetching} onRetry={() => void credentialsQuery.refetch()} /> : null}
           {!credentialsQuery.isLoading && !credentialsQuery.error && credentials.length === 0 && (
@@ -7359,7 +7455,7 @@ export function AccountsScreen({
               className="flex min-h-0 flex-1 items-center justify-center rounded-xl border border-dashed border-stone-300 bg-stone-50 p-6 text-center text-sm text-stone-500"
               data-testid="account-empty-state"
             >
-              空空如也
+              {accountKeyword ? "没有匹配的账号" : "空空如也"}
             </div>
           )}
           {batchStatusMutation.error && (

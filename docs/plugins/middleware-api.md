@@ -1,8 +1,10 @@
-# Middleware API v1
+# 中间件 API v1
 
 AI Switch 的内置插件与本地安装的中间件使用相同的 descriptor、JavaScript SDK、阶段和能力检查。`builtin.*` 只表示随应用分发；`pack:<id>` 表示安装包。业务执行器不根据这两种身份授予不同能力。
 
-可安装示例：[`examples/middleware/account-health`](../../examples/middleware/account-health)。示例使用内置账号故障处理的同一份脚本，换了包 ID。通过插件设置中的“本地文件夹安装”导入，再添加到账号的“失败恢复”列表。请先移除该账号原有同功能插件，避免同时配置两套规则。
+[快速开始与四个完整示例](README.md) · [宿主 API](host-api.md) · [排错](troubleshooting.md)。
+
+可安装示例：[请求头](../../examples/middleware/request-header/)、[响应转换](../../examples/middleware/response-transform/)、[自定义重试](../../examples/middleware/retry-on-custom-error/) 和 [账号故障处理](../../examples/middleware/account-health/)。每个示例均包含清单、脚本和验证说明。
 
 ## 包清单
 
@@ -125,6 +127,34 @@ SDK 动作函数只构造命令，不会立即写数据库。hook 成功返回�
 
 - “请求头设置”承接旧高级页的 User-Agent 与 config.headers。请求头规则支持 fill/set/remove，User-Agent 保留默认、浏览器和 CLI 预设。编辑账号从请求处理进入；创建账号的 User-Agent 快捷输入保存为同一插件。
 - onRequestHeaders 是所有插件都可声明的通用 hook，使用 request.transform 能力。before_auth 用于填补缺失的导入头；after_auth 收集最终覆盖。显式覆盖/删除在默认客户端身份处理后保留。内置请求头规则禁止覆盖认证头，禁止自定义连接、Content-Encoding 等传输头，避免与 Brotli 冲突。
+  - **安全注意：** `after_auth` hook 输入的请求头快照可能含认证值；capability 不会自动脱敏，只运行你审阅并信任的脚本。
+ 安全注意：`after_auth` hook 输入的请求头快照可能含认证值；capability 不会自动脱敏，只运行你审阅并信任的脚本。
 - “图片处理”合并 inlineRemoteImages 与 imageLimit：远程下载内嵌、旧图数量限制各自独立开关；max_images 默认 10，范围 1–1000。只限制启用后的历史图片数量，不缩放像素或重编码图片。HTTP Brotli 功能改名“请求体压缩”，仍单独配置。
 - catalog_revision=1 记录一次性迁移。旧 v1/v2/平铺配置均可升级；合并后保留旧实例配置在 legacy_plugins，已有新插件时只归档旧条目，不重复执行。旧请求直通中的自定义头会单独迁入有效插件，其余原有请求插件保持停用。
 - 已迁移账号移除请求头/图片插件后，旧平铺字段不再复活实例。省略空方向的 v2 配置按原生默认补齐，不回退到旧配置。
+
+
+## 组合规则与诊断（2026-11-28）
+
+界面仅保留“请求方向”“响应与异常”两个入口。后者分为响应内容、失败与中断两个区域；响应透传开关与恢复策略开关独立。底层 JSON 的 response/recovery 保留，旧插件不需要迁移。无响应的连接失败仍通过 onFailure 报告。
+
+### 确定的执行顺序
+
+- 正文和流事件变换按各自阶段中的链顺序执行，前一个返回值作为后一个输入；字段补丁同名时后项覆盖前项。
+- 跨链公共事件顺序仍为 request → response → recovery，同一 ID 去重。界面的上下移动调整所属链内的优先级，不能把不同时机的阶段任意调换。
+- 恢复控制动作（retry/next_account/return/continue）采用当前事件首个符合契约的决定。后序插件仍可运行纯观察/日志逻辑，但其恢复建议记为 ignored，不会再发起另一套恢复。宿主终止条件、次数/时限和协议约束始终优先。
+- account_failure 采用首个完整失败结算方案，不再把插件 A 的冷却与插件 B 的阈值混成一套配置。
+- policy 返回值按序合并，后序有效字段覆盖前项；不同插件写入同一字段的变化产生 overrode 记录。无效/超预算补丁整体拒绝。
+- account_event/onComplete 的持久动作按序提交，同一账号采用有界锁分片串行组合，避免并发重复事件把同一事件的写入分散到不同执行链。重复提交使用已有回执跳过；显式 account.update 和 account.success 的字段覆盖均记录，null 不算实际写入。
+
+### 执行诊断
+
+“插件执行诊断”面板手动读取 `plugin_middleware_diagnostics`。记录是当前运行时全部账号共用的最近 256 条，按已添加插件筛选不是按账号筛选。结构化记录包含 id/time/plugin/phase/outcome/message/actions/duration_ms，可能包含汇总 count；不自动复制正文、header 值、密钥或原始错误响应。
+
+常见 outcome：proposed（提出建议）、selected（决定被选中，仍受宿主预算限制）、ignored（后续冲突未采用）、rejected（契约/宿主拒绝）、failed（脚本失败或超时）、transformed、unchanged、committed、duplicate、overrode。空请求头补丁按应用后的有效值判断为 unchanged，高频无修改和流变换按同类汇总，避免快速覆盖失败证据。原始插件日志默认隐藏，内容由脚本作者负责。
+
+### API v1 兼容约定
+
+现有 hook 参数、能力名和动作字段继续有效；新增诊断字段属于可选字段，消费者必须忽略未知字段。改变已承诺的 hook/动作含义需要显式 API 版本或迁移说明。本次明确多健康插件冲突时采用首个方案；依赖过去未定义的“混合参数”的配置，应调整插件顺序或合并为一个策略。接口版本校验、缺失插件保留、禁用与宿主预算限制继续适用。
+
+本轮完成的是可重复的本地并发/重复事件与冲突测试，包括 128 次投递对应 64 个唯一事件，以及并发重复投递下多插件状态恢复冲突。它不能替代数小时真实高流量运行、断电恢复或第三方生态安全评估。

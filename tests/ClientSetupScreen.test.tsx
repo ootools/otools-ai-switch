@@ -251,7 +251,8 @@ describe("ClientSetupScreen", () => {
     expect(scrollRegion).toHaveClass("min-h-0", "flex-1", "overflow-y-auto");
     expect(scrollRegion).toContainElement(client);
     expect(scrollRegion).not.toContainElement(actions);
-    expect(actions).toHaveTextContent("只写入勾选的客户端");
+    expect(actions).toHaveTextContent("已勾选 1 / 3");
+    expect(actions).toHaveTextContent("其他客户端的配置文件不会被改动。");
     expect(actions).toHaveClass("shrink-0");
     expect(write.closest("form")).toBe(client.closest("form"));
 
@@ -635,7 +636,7 @@ describe("ClientSetupScreen", () => {
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
     expect(screen.getByText("接入目标")).toBeInTheDocument();
-    expect(screen.getByText(/选择目标，一键把当前算力池写入它们的配置/)).toBeInTheDocument();
+    expect(screen.getByText("选择需要接入算力池的客户端")).toBeInTheDocument();
     // Both halves of the old, wrong copy must be gone with the tabs.
     expect(screen.queryByText(/每个平台的算力池/)).not.toBeInTheDocument();
     expect(screen.queryByText(/切换平台后要各自复制/)).not.toBeInTheDocument();

@@ -15,7 +15,9 @@
 //!   snapshot is stored verbatim, never refreshed.
 
 use crate::error::AppError;
-use crate::models::external_client_import::{EXTERNAL_CLIENT_MAX_ITEMS, EXTERNAL_CLIENT_MAX_SOURCE_BYTES};
+use crate::models::external_client_import::{
+    EXTERNAL_CLIENT_MAX_ITEMS, EXTERNAL_CLIENT_MAX_SOURCE_BYTES,
+};
 use crate::models::platform::{ApiDialect, PlatformId};
 use crate::models::route_credential::ModelMapping;
 use crate::services::cc_switch_import_service::ExtractedApiCredential;
@@ -153,10 +155,17 @@ pub(crate) fn prepare_values(
 }
 
 fn value_string_field(value: &Value, key: &str) -> Option<String> {
-    value.as_object().and_then(|object| string_field(object, key))
+    value
+        .as_object()
+        .and_then(|object| string_field(object, key))
 }
 
-fn push_invalid_entry(prefix: &str, index: usize, kind: &str, entries: &mut Vec<PreparedExternalEntry>) {
+fn push_invalid_entry(
+    prefix: &str,
+    index: usize,
+    kind: &str,
+    entries: &mut Vec<PreparedExternalEntry>,
+) {
     entries.push(PreparedExternalEntry {
         source_id: format!("{prefix}-row:{}", index + 1),
         body: PreparedBody::Broken {
@@ -255,7 +264,9 @@ fn prepare_provider(provider: &Value, entries: &mut Vec<PreparedExternalEntry>) 
             headers
                 .iter()
                 .filter_map(|(name, value)| {
-                    value.as_str().map(|value| (name.clone(), value.to_string()))
+                    value
+                        .as_str()
+                        .map(|value| (name.clone(), value.to_string()))
                 })
                 .collect()
         })
@@ -393,19 +404,23 @@ fn normalize_login_auth(
             let native = auth
                 .get("tokens")
                 .and_then(Value::as_object)
-                .map(|tokens| json!({
-                    "auth_mode": auth.get("auth_mode"),
-                    "client_id": auth.get("client_id"),
-                    "tokens": tokens,
-                    "last_refresh": auth.get("last_refresh"),
-                }).to_string())
+                .map(|tokens| {
+                    json!({
+                        "auth_mode": auth.get("auth_mode"),
+                        "client_id": auth.get("client_id"),
+                        "tokens": tokens,
+                        "last_refresh": auth.get("last_refresh"),
+                    })
+                    .to_string()
+                })
                 .or_else(|| Some(Value::Object(auth.clone()).to_string()))
                 .ok_or(LoginAuthIssue::Invalid)?;
             let credential = if access_only {
                 super::codex_oauth::credential::parse_auth_json_access_only(&native, None)
             } else {
                 super::codex_oauth::credential::parse_auth_json(&native, None)
-            }.map_err(|_| LoginAuthIssue::Invalid)?;
+            }
+            .map_err(|_| LoginAuthIssue::Invalid)?;
             let mut credential = credential;
             if !user.is_empty() {
                 credential.email = Some(user.to_string());
@@ -431,7 +446,9 @@ fn normalize_login_auth(
                             .entry("oauthAccount".to_string())
                             .or_insert_with(|| Value::Object(Map::new()));
                         if let Some(profile) = profile.as_object_mut() {
-                            profile.entry("emailAddress".to_string()).or_insert(Value::String(user));
+                            profile
+                                .entry("emailAddress".to_string())
+                                .or_insert(Value::String(user));
                         }
                     }
                     Value::Object(auth_object)
@@ -477,7 +494,9 @@ mod tests {
 
     async fn write_file(dir: &Path, name: &str, content: &str) -> PathBuf {
         let path = dir.join(name);
-        tokio::fs::write(&path, content).await.expect("write fixture");
+        tokio::fs::write(&path, content)
+            .await
+            .expect("write fixture");
         path
     }
 
@@ -846,7 +865,12 @@ mod tests {
         assert_eq!(entries[0].source_id, "login:codex:fallback@example.com");
 
         let only_providers = tempfile::tempdir().expect("temp dir");
-        write_file(only_providers.path(), "providers.json", r#"{"providers":[]}"#).await;
+        write_file(
+            only_providers.path(),
+            "providers.json",
+            r#"{"providers":[]}"#,
+        )
+        .await;
         let entries = prepare_with(only_providers.path()).await;
         assert!(entries.is_empty());
 

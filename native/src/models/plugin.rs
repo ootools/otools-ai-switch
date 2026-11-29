@@ -1,15 +1,11 @@
 //! Declarative plugin packs.
 //!
-//! A pack is a single `plugin.json` manifest. It contains **data only** — no
-//! entry point, no script, no code. Nothing from a pack is ever executed: the
-//! only thing v1 does with a manifest is turn `contributes.provider_presets`
-//! into extra choices in the create-account preset dropdown.
+//! A pack is a `plugin.json` manifest and may include provider preset data plus an
+//! optional `middleware.js`. Presets add choices to the create-account dropdown;
+//! middleware scripts run in isolated QuickJS contexts, with native host actions
+//! capability-checked. Hook inputs may still contain sensitive request data, so
+//! installed middleware must be treated as trusted code.
 //!
-//! Keeping the surface this small is deliberate. The host is a cdylib loaded
-//! by OTools and owns every credential; running third-party JS in this process
-//! (the Magpie model) would hand those credentials to the plugin. See
-//! `docs/superpowers/specs/` for the design constraints.
-
 use crate::error::AppError;
 use crate::models::platform::PlatformId;
 use serde::{Deserialize, Serialize};
@@ -41,7 +37,6 @@ pub struct PluginContributes {
     #[serde(default)]
     pub middleware: Option<PluginMiddlewareContribution>,
 }
-
 
 /// A gateway middleware script. Only `middleware.js` is accepted: the runtime
 /// looks for exactly that file and a fixed name rules out path traversal.
@@ -167,8 +162,9 @@ impl PluginManifest {
         validate_short(&self.license, 64, "plugin.license_invalid", "许可证")?;
 
         if let Some(middleware) = &self.contributes.middleware {
-            if let Some(d)=&middleware.descriptor {
-                crate::services::plugin_contract::validate_descriptor(d).map_err(|message|invalid("plugin.middleware_descriptor",message))?;
+            if let Some(d) = &middleware.descriptor {
+                crate::services::plugin_contract::validate_descriptor(d)
+                    .map_err(|message| invalid("plugin.middleware_descriptor", message))?;
             }
             if middleware.file != "middleware.js" {
                 return Err(invalid(
@@ -237,7 +233,12 @@ impl PluginManifest {
                 ));
             }
             for mapping in &preset.model_mappings {
-                validate_short(&mapping.from, 256, "plugin.mapping_from_invalid", "模型别名")?;
+                validate_short(
+                    &mapping.from,
+                    256,
+                    "plugin.mapping_from_invalid",
+                    "模型别名",
+                )?;
                 validate_short(&mapping.to, 256, "plugin.mapping_to_invalid", "上游模型名")?;
                 if mapping.from.trim().is_empty() || mapping.to.trim().is_empty() {
                     return Err(invalid(
@@ -250,14 +251,16 @@ impl PluginManifest {
         Ok(())
     }
 
-    pub fn middleware_descriptor(&self) -> Option<crate::services::builtin_plugins::BuiltinPluginDescriptor> {
-        let contribution=self.contributes.middleware.as_ref()?;
+    pub fn middleware_descriptor(
+        &self,
+    ) -> Option<crate::services::builtin_plugins::BuiltinPluginDescriptor> {
+        let contribution = self.contributes.middleware.as_ref()?;
         let mut descriptor=contribution.descriptor.clone().unwrap_or_else(|| serde_json::from_value(serde_json::json!({
             "id":"", "name":self.name,"description":self.description,"lane":"both","kind":"transform","stage":"perAttempt",
             "stages":["perAttempt","response"],"hooks":["onRequest","onResponse","policy"],"capabilities":["request.transform","response.transform","policy.configure","codec.brotli","network.image","diagnostics.log"]
         })).expect("legacy middleware descriptor"));
-        descriptor.id=format!("pack:{}",self.id);
-        descriptor.name=self.name.clone();
+        descriptor.id = format!("pack:{}", self.id);
+        descriptor.name = self.name.clone();
         Some(descriptor)
     }
 
@@ -309,7 +312,8 @@ pub fn validate_pack_id(id: &str) -> Result<(), AppError> {
     {
         return Err(invalid(
             "plugin.id_invalid",
-            "插件 id 需以小写字母或数字开头，长度 1–64，仅含小写字母、数字、点、下划线和连字符。".into(),
+            "插件 id 需以小写字母或数字开头，长度 1–64，仅含小写字母、数字、点、下划线和连字符。"
+                .into(),
         ));
     }
     if !id
@@ -383,7 +387,10 @@ fn validate_base_url(value: &str, preset_id: &str) -> Result<(), AppError> {
 }
 
 fn is_supported_interface_format(value: &str) -> bool {
-    matches!(value, "openai" | "openai-responses" | "anthropic" | "gemini")
+    matches!(
+        value,
+        "openai" | "openai-responses" | "anthropic" | "gemini"
+    )
 }
 
 #[cfg(test)]
@@ -438,10 +445,26 @@ mod tests {
     #[test]
     fn rejects_bad_ids_formats_platforms_and_urls() {
         let cases = [
-            ("\"id\": \"example-relay\"", "\"id\": \"../escape\"", "plugin.id_invalid"),
-            ("\"platform\": \"codex\"", "\"platform\": \"video\"", "plugin.platform_invalid"),
-            ("\"interface_format\": \"openai-responses\"", "\"interface_format\": \"runJS\"", "plugin.interface_format_invalid"),
-            ("\"base_url\": \"https://example.com/v1\"", "\"base_url\": \"file:///etc/passwd\"", "plugin.base_url_invalid"),
+            (
+                "\"id\": \"example-relay\"",
+                "\"id\": \"../escape\"",
+                "plugin.id_invalid",
+            ),
+            (
+                "\"platform\": \"codex\"",
+                "\"platform\": \"video\"",
+                "plugin.platform_invalid",
+            ),
+            (
+                "\"interface_format\": \"openai-responses\"",
+                "\"interface_format\": \"runJS\"",
+                "plugin.interface_format_invalid",
+            ),
+            (
+                "\"base_url\": \"https://example.com/v1\"",
+                "\"base_url\": \"file:///etc/passwd\"",
+                "plugin.base_url_invalid",
+            ),
         ];
         for (from, to, expected) in cases {
             let json = manifest_json().replace(from, to);

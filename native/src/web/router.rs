@@ -100,19 +100,36 @@ mod tests {
         crate::database::run_migrations(&pool).await.unwrap();
         crate::database::repositories::route_proxy_key_repository::RouteProxyKeyRepository::ensure_platform_key(&pool, "codex", "sk-router-fixture").await.unwrap();
         let state = Arc::new(AppState {
-            pool, paths: crate::paths::AppPaths::from_data_dir(std::env::temp_dir().join("router-client-key")),
-            config_writes: Default::default(), deeplink_protocols: Default::default(),
-            close_to_tray: Default::default(), route_proxy: Default::default(), event_broadcaster: Default::default(),
+            pool,
+            paths: crate::paths::AppPaths::from_data_dir(
+                std::env::temp_dir().join("router-client-key"),
+            ),
+            config_writes: Default::default(),
+            deeplink_protocols: Default::default(),
+            close_to_tray: Default::default(),
+            route_proxy: Default::default(),
+            event_broadcaster: Default::default(),
         });
         let app = build_ai_router(state);
         for (key, expected) in [
-            ("sk-router-fixture", 200), ("sk-router-fixture.zcode", 200),
-            ("sk-router-fixture.codex", 200), ("sk-router-fixture.not_a_client", 401),
-            ("sk-router-fixture.", 401), ("wrong-key.zcode", 401),
+            ("sk-router-fixture", 200),
+            ("sk-router-fixture.zcode", 200),
+            ("sk-router-fixture.codex", 200),
+            ("sk-router-fixture.not_a_client", 401),
+            ("sk-router-fixture.", 401),
+            ("wrong-key.zcode", 401),
         ] {
-            let response = app.clone().oneshot(axum::http::Request::builder().uri("/v1/models")
-                .header("authorization", format!("Bearer {key}"))
-                .body(Body::empty()).unwrap()).await.unwrap();
+            let response = app
+                .clone()
+                .oneshot(
+                    axum::http::Request::builder()
+                        .uri("/v1/models")
+                        .header("authorization", format!("Bearer {key}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
             assert_eq!(response.status().as_u16(), expected, "{key}");
         }
     }
@@ -179,13 +196,10 @@ async fn ai_request(
         Ok(keys) => keys,
         Err(_) => return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error":{"code":"auth.unavailable","message":"Local key store unavailable"}}))).into_response(),
     };
-    if !key
-        .as_ref()
-        .is_some_and(|key| {
-            let (base, _) = split_route_proxy_client_key(key);
-            keys.iter().any(|(stored, _)| stored == base)
-        })
-    {
+    if !key.as_ref().is_some_and(|key| {
+        let (base, _) = split_route_proxy_client_key(key);
+        keys.iter().any(|(stored, _)| stored == base)
+    }) {
         return (StatusCode::UNAUTHORIZED, Json(json!({"error":{"code":"invalid_api_key","message":"A valid local API key is required"}}))).into_response();
     }
     // Platform is derived exclusively from the verified local key, never a header.

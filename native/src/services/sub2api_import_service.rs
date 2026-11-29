@@ -102,9 +102,7 @@ fn parse_sub2api_accounts_wrapper(
         .collect()
 }
 
-fn parse_sub2api_object(
-    object: &Map<String, Value>,
-) -> Result<ParsedOfficialCredential, AppError> {
+fn parse_sub2api_object(object: &Map<String, Value>) -> Result<ParsedOfficialCredential, AppError> {
     let vendor = declared_platform(object)
         .as_deref()
         .and_then(infer_vendor_platform)
@@ -202,10 +200,15 @@ fn parse_sub2api_object(
             &["lastRefresh"],
         ],
     );
-    let expired = first_value_path(object, &[
-        &["credentials", "expired"], &["credentials", "expires_at"],
-        &["expired"], &["expires_at"],
-    ]);
+    let expired = first_value_path(
+        object,
+        &[
+            &["credentials", "expired"],
+            &["credentials", "expires_at"],
+            &["expired"],
+            &["expires_at"],
+        ],
+    );
     let expires_in = first_value_path(
         object,
         &[
@@ -323,12 +326,21 @@ fn parse_sub2api_object(
         insert_optional_string(
             &mut config,
             field,
-            first_string_path(object, &[&["credentials", field], &[field], &["extra", field]]),
+            first_string_path(
+                object,
+                &[&["credentials", field], &[field], &["extra", field]],
+            ),
         );
     }
-    if let Some(scopes) = first_value_path(object, &[
-        &["credentials", "scopes"], &["credentials", "scope"], &["scopes"], &["scope"],
-    ]) {
+    if let Some(scopes) = first_value_path(
+        object,
+        &[
+            &["credentials", "scopes"],
+            &["credentials", "scope"],
+            &["scopes"],
+            &["scope"],
+        ],
+    ) {
         let scopes = match scopes {
             Value::String(scope) => scope.split_whitespace().map(|scope| json!(scope)).collect(),
             Value::Array(scopes) => scopes.into_iter().filter(Value::is_string).collect(),
@@ -669,7 +681,10 @@ mod tests {
 
         assert_eq!(parsed.len(), 2);
         assert_eq!(
-            parsed.iter().map(|item| item.platform.as_str()).collect::<Vec<_>>(),
+            parsed
+                .iter()
+                .map(|item| item.platform.as_str())
+                .collect::<Vec<_>>(),
             vec!["codex", "claude"]
         );
     }

@@ -386,10 +386,23 @@ mod tests {
     fn key_adoption_does_not_accept_a_second_client_suffix() {
         let aliases = vec!["sk-old".to_string()];
         for configured in ["sk-current", "sk-current.zcode", "sk-old", "sk-old.zcode"] {
-            assert!(route_proxy_key_matches(configured, "zcode", "sk-current.zcode", &aliases));
+            assert!(route_proxy_key_matches(
+                configured,
+                "zcode",
+                "sk-current.zcode",
+                &aliases
+            ));
         }
-        for configured in ["sk-current.zcode.zcode", "sk-current.workbuddy", "sk-old.workbuddy", ""] {
-            assert!(!route_proxy_key_matches(configured, "zcode", "sk-current.zcode", &aliases), "{configured}");
+        for configured in [
+            "sk-current.zcode.zcode",
+            "sk-current.workbuddy",
+            "sk-old.workbuddy",
+            "",
+        ] {
+            assert!(
+                !route_proxy_key_matches(configured, "zcode", "sk-current.zcode", &aliases),
+                "{configured}"
+            );
         }
     }
 
@@ -420,7 +433,9 @@ mod tests {
             .render(Path::new("settings.json"), Some(&rendered), &input())
             .expect("render");
         let value: serde_json::Value = serde_json::from_slice(&rendered).expect("json");
-        assert!(value["env"].get("CLAUDE_CODE_AUTO_COMPACT_WINDOW").is_none());
+        assert!(value["env"]
+            .get("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+            .is_none());
     }
 
     #[test]

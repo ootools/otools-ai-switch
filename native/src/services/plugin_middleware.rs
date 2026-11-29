@@ -607,8 +607,24 @@ impl PluginMiddleware {
             headers: Vec::new(),
         };
         for entry in entries {
+            let started = Instant::now();
             match self.run_one(&result.body, ctx, std::slice::from_ref(entry)) {
                 Some(next) => {
+                    let changed = next.body != result.body
+                        || !next.headers.is_empty()
+                        || next.bytes.is_some();
+                    crate::services::plugin_host::trace(
+                        &entry.id,
+                        ctx["stage"].as_str().unwrap_or(&entry.hook),
+                        if changed { "transformed" } else { "unchanged" },
+                        if changed {
+                            "应用正文或请求头变换"
+                        } else {
+                            "保留原始内容"
+                        },
+                        &[],
+                        Some(started.elapsed().as_millis() as u64),
+                    );
                     result.body = next.body;
                     result.headers.extend(next.headers);
                     result.bytes = next.bytes;
@@ -616,10 +632,13 @@ impl PluginMiddleware {
                         break;
                     }
                 }
-                None => crate::services::plugin_host::log(
+                None => crate::services::plugin_host::trace(
                     &entry.id,
-                    "error",
-                    "Body hook failed; original payload retained",
+                    ctx["stage"].as_str().unwrap_or(&entry.hook),
+                    "failed",
+                    "正文钩子失败，保留该阶段原始内容",
+                    &[],
+                    Some(started.elapsed().as_millis() as u64),
                 ),
             }
         }
@@ -1135,6 +1154,13 @@ mod tests {
         assert!(effects
             .iter()
             .all(|(_, v)| v.actions.is_empty() && v.error.is_some()));
+        let rows = crate::services::plugin_host::diagnostics();
+        assert!(rows
+            .iter()
+            .any(|r| r["plugin"] == "pack:one" && r["outcome"] == "failed"));
+        assert!(rows
+            .iter()
+            .any(|r| r["plugin"] == "pack:two" && r["outcome"] == "rejected"));
     }
 
     #[test]
@@ -1378,19 +1404,248 @@ mod tests {
     }
 
     #[test]
-    fn header_image_plugins_apply_config_without_hidden_defaults(){
-        let _guard=TEST_LOCK.lock().unwrap_or_else(|e|e.into_inner());let _dir=setup();
-        let event=json!({"phase":"after_auth","headers":{"User-Agent":"Default/1","X-Remove":"old","authorization":"Bearer real"}});
-        let config=json!({"user_agent":"Custom/2","headers":[{"name":"X-Remove","operation":"remove","value":""},{"name":"X-New","operation":"set","value":"new"},{"name":"authorization","operation":"set","value":"wrong"}]});
-        let result=crate::services::plugin_host::invoke("builtin.request.requestHeaders","onRequestHeaders",&event,&json!({}),&config).value.unwrap();
-        assert_eq!(result["headers"]["user-agent"],"Custom/2");assert!(result["headers"]["X-Remove"].is_null());assert_eq!(result["headers"]["X-New"],"new");assert!(result["headers"].get("authorization").is_none());
+    fn header_image_plugins_apply_config_without_hidden_defaults() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _dir = setup();
+        let event = json!({"phase":"after_auth","headers":{"User-Agent":"Default/1","X-Remove":"old","authorization":"Bearer real"}});
+        let config = json!({"user_agent":"Custom/2","headers":[{"name":"X-Remove","operation":"remove","value":""},{"name":"X-New","operation":"set","value":"new"},{"name":"authorization","operation":"set","value":"wrong"}]});
+        let result = crate::services::plugin_host::invoke(
+            "builtin.request.requestHeaders",
+            "onRequestHeaders",
+            &event,
+            &json!({}),
+            &config,
+        )
+        .value
+        .unwrap();
+        assert_eq!(result["headers"]["user-agent"], "Custom/2");
+        assert!(result["headers"]["X-Remove"].is_null());
+        assert_eq!(result["headers"]["X-New"], "new");
+        assert!(result["headers"].get("authorization").is_none());
         let body=json!({"input":[{"role":"user","content":[{"type":"input_image","image_url":"data:one"},{"type":"input_image","image_url":"data:two"},{"type":"input_image","image_url":"data:three"}]}]}).to_string().into_bytes();
-        let ctx=json!({"stage":"imageLimit","config":{"inline_remote":false,"trim_old_images":true,"max_images":2}});
-        let changed=apply_plugin_hook("builtin.request.imageProcessing","onRequest",&body,&ctx).body;
-        assert_eq!(changed["input"][0]["content"][0]["type"],"input_text");
-        assert_eq!(changed["input"][0]["content"][1]["image_url"],"data:two");
-        let ctx=json!({"stage":"imageLimit","config":{"inline_remote":true,"trim_old_images":false,"max_images":1}});
-        assert_eq!(apply_plugin_hook("builtin.request.imageProcessing","onRequest",&body,&ctx).body,serde_json::from_slice::<Value>(&body).unwrap());
+        let ctx = json!({"stage":"imageLimit","config":{"inline_remote":false,"trim_old_images":true,"max_images":2}});
+        let changed =
+            apply_plugin_hook("builtin.request.imageProcessing", "onRequest", &body, &ctx).body;
+        assert_eq!(changed["input"][0]["content"][0]["type"], "input_text");
+        assert_eq!(changed["input"][0]["content"][1]["image_url"], "data:two");
+        let ctx = json!({"stage":"imageLimit","config":{"inline_remote":true,"trim_old_images":false,"max_images":1}});
+        assert_eq!(
+            apply_plugin_hook("builtin.request.imageProcessing", "onRequest", &body, &ctx).body,
+            serde_json::from_slice::<Value>(&body).unwrap()
+        );
+    }
+
+    #[test]
+    fn composition_health_uses_first_complete_plan_without_hybrid_fields() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_data_dir(dir.path().into());
+        install_test_scripts(&paths,&[
+          ("health-first","function onFailure(e){if(e.phase==='account_failure')return {actions:[host.accounts.recordFailure({cooldown_seconds:20,threshold:3,error_status_enabled:true})]};}"),
+          ("health-second","function onFailure(e){if(e.phase==='account_failure')return {actions:[host.accounts.recordFailure({cooldown_seconds:null,threshold:9,error_status_enabled:false})]};}")]);
+        PluginMiddleware::configure(&paths).unwrap();
+        let config=json!({"pipeline":{"version":2,"catalog_revision":1,"recovery":{"mode":"process","chain":[{"id":"pack:health-first","enabled":true,"config":{}},{"id":"pack:health-second","enabled":true,"config":{}}]}}}).to_string();
+        let (p, record) =
+            crate::services::failure_rules::health_plan(&config, Some(503), None, "busy");
+        assert!(record);
+        assert!(p.error_status_enabled);
+        assert_eq!(p.semantic_error_threshold, 3);
+        assert_eq!(p.cooldown_seconds, 20);
+        assert!(crate::services::plugin_host::diagnostics()
+            .iter()
+            .any(|d| d["plugin"] == "pack:health-second" && d["outcome"] == "ignored"));
+    }
+
+    #[test]
+    fn composition_recovery_first_wins_and_reordering_changes_winner() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_data_dir(dir.path().into());
+        install_test_scripts(&paths,&[("recover-one","function onFailure(e){if(e.phase==='before_output')return {actions:[host.retry.request({class:'server_error'})]};}"),("recover-two","function onFailure(e){if(e.phase==='before_output')return {actions:[host.retry.stop({class:'server_error'})]};}")]);
+        for id in ["recover-one", "recover-two"] {
+            let path = paths.plugins_dir.join(id).join("plugin.json");
+            let mut m: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            m["contributes"]["middleware"]["descriptor"]["capabilities"] = json!(["retry.request"]);
+            std::fs::write(path, m.to_string()).unwrap();
+        }
+        PluginMiddleware::configure(&paths).unwrap();
+        let mut p:PipelineConfig=serde_json::from_value(json!({"version":2,"catalog_revision":1,"recovery":{"mode":"process","chain":[{"id":"pack:recover-one","enabled":true,"config":{}},{"id":"pack:recover-two","enabled":true,"config":{}}]}})).unwrap();
+        assert_eq!(
+            crate::services::failure_rules::configured_decision(
+                &p,
+                "before_output",
+                Some(503),
+                None,
+                false
+            )
+            .unwrap()
+            .action,
+            "retry"
+        );
+        p.recovery.chain.swap(0, 1);
+        assert_eq!(
+            crate::services::failure_rules::configured_decision(
+                &p,
+                "before_output",
+                Some(503),
+                None,
+                false
+            )
+            .unwrap()
+            .action,
+            "return"
+        );
+        assert!(crate::services::plugin_host::diagnostics()
+            .iter()
+            .any(|d| d["plugin"] == "pack:recover-one" && d["outcome"] == "ignored"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn composition_concurrent_duplicate_actions_are_exactly_once() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_data_dir(dir.path().into());
+        install_test_scripts(
+            &paths,
+            &[(
+                "stress-counter",
+                "function onComplete(e){return {actions:[host.state.increment('completed',1)]};}",
+            )],
+        );
+        let file = paths.plugins_dir.join("stress-counter/plugin.json");
+        let mut m: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        m["contributes"]["middleware"]["descriptor"]["hooks"] = json!(["onComplete"]);
+        m["contributes"]["middleware"]["descriptor"]["capabilities"] = json!(["state.write"]);
+        std::fs::write(file, m.to_string()).unwrap();
+        PluginMiddleware::configure(&paths).unwrap();
+        let db = dir.path().join("stress.db");
+        let pool = crate::database::create_pool(&db).await.unwrap();
+        crate::database::run_migrations(&pool).await.unwrap();
+        let config=json!({"pipeline":{"version":2,"catalog_revision":1,"recovery":{"mode":"process","chain":[{"id":"pack:stress-counter","enabled":true,"config":{}}]}}}).to_string();
+        let account=crate::database::repositories::route_credential_repository::RouteCredentialRepository::create(&pool,"codex","api","stress",None,"ok",None,"{}",&config,"{}").await.unwrap();
+        let mut jobs = Vec::new();
+        for index in 0..64 {
+            for _ in 0..2 {
+                let pool = pool.clone();
+                let account = account.id.clone();
+                let config = config.clone();
+                jobs.push(tokio::spawn(async move {
+                    crate::services::plugin_actions::dispatch_account_event(
+                        &pool,
+                        &account,
+                        &config,
+                        &format!("attempt-{index}"),
+                        "onComplete",
+                        &json!({"phase":"account_event","success":true}),
+                    )
+                    .await
+                    .unwrap();
+                }));
+            }
+        }
+        for job in jobs {
+            job.await.unwrap();
+        }
+        let count:String=sqlx::query_scalar("SELECT value_json FROM plugin_scoped_state WHERE account_id=? AND plugin_id='pack:stress-counter' AND state_key='completed'").bind(&account.id).fetch_one(&pool).await.unwrap();
+        assert_eq!(count, "64");
+        let receipts: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM plugin_effect_receipts WHERE account_id=?")
+                .bind(&account.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(receipts, 64);
+        assert!(crate::services::plugin_host::diagnostics().len() <= 256);
+    }
+
+    #[test]
+    fn composition_header_noop_is_aggregated_without_erasing_error() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _dir = setup();
+        crate::services::plugin_host::trace(
+            "keep-error",
+            "onFailure",
+            "failed",
+            "Keep this failure",
+            &[],
+            None,
+        );
+        for _ in 0..300 {
+            crate::services::plugin_host::invoke(
+                "builtin.request.requestHeaders",
+                "onRequestHeaders",
+                &json!({"phase":"after_auth","headers":{"X-Test":"secret-value"}}),
+                &json!({}),
+                &json!({"user_agent":"","headers":[]}),
+            );
+        }
+        let records = crate::services::plugin_host::diagnostics();
+        assert!(records.iter().any(|r| r["plugin"] == "keep-error"));
+        let last = records.last().unwrap();
+        assert_eq!(last["outcome"], "unchanged");
+        assert!(last["count"].as_u64().unwrap_or(0) >= 300);
+        assert!(!records
+            .iter()
+            .filter(|r| r["kind"] == "execution")
+            .any(|r| r.to_string().contains("secret-value")));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn composition_duplicate_account_conflicts_include_success_and_ignore_null() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_data_dir(dir.path().into());
+        install_test_scripts(&paths,&[
+          ("compose-set","function onComplete(e){return {actions:[host.accounts.update({status:'error',cooldown_seconds:60})]};}"),
+          ("compose-null","function onComplete(e){return {actions:[host.accounts.update({status:'error',cooldown_seconds:null})]};}"),
+          ("compose-success","function onComplete(e){return {actions:[host.accounts.recordSuccess()]};}")]);
+        for id in ["compose-set", "compose-null", "compose-success"] {
+            let file = paths.plugins_dir.join(id).join("plugin.json");
+            let mut m: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            m["contributes"]["middleware"]["descriptor"]["hooks"] = json!(["onComplete"]);
+            std::fs::write(file, m.to_string()).unwrap();
+        }
+        PluginMiddleware::configure(&paths).unwrap();
+        let pool = crate::database::create_pool(&dir.path().join("conflict.db"))
+            .await
+            .unwrap();
+        crate::database::run_migrations(&pool).await.unwrap();
+        let config=json!({"pipeline":{"version":2,"catalog_revision":1,"recovery":{"mode":"process","chain":[{"id":"pack:compose-set","enabled":true,"config":{}},{"id":"pack:compose-null","enabled":true,"config":{}},{"id":"pack:compose-success","enabled":true,"config":{}}]}}}).to_string();
+        let account=crate::database::repositories::route_credential_repository::RouteCredentialRepository::create(&pool,"codex","api","conflict",None,"ok",None,"{}",&config,"{}").await.unwrap();
+        let mut tasks = Vec::new();
+        for _ in 0..16 {
+            let p = pool.clone();
+            let id = account.id.clone();
+            let c = config.clone();
+            tasks.push(tokio::spawn(async move {
+                crate::services::plugin_actions::dispatch_account_event(
+                    &p,
+                    &id,
+                    &c,
+                    "duplicate-event",
+                    "onComplete",
+                    &json!({"phase":"account_event"}),
+                )
+                .await
+                .unwrap();
+            }));
+        }
+        for task in tasks {
+            task.await.unwrap();
+        }
+        let account=crate::database::repositories::route_credential_repository::RouteCredentialRepository::get(&pool,&account.id).await.unwrap();
+        assert_eq!(account.status, "ok");
+        assert!(account.cooldown_until.is_none());
+        let records = crate::services::plugin_host::diagnostics();
+        assert!(!records
+            .iter()
+            .any(|r| r["plugin"] == "pack:compose-null" && r["outcome"] == "overrode"));
+        assert!(records.iter().any(|r| r["plugin"] == "pack:compose-success"
+            && r["outcome"] == "overrode"
+            && r["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("cooldown_seconds")));
     }
 
     #[test]

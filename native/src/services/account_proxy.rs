@@ -17,9 +17,8 @@ pub fn normalize_proxy_url(raw: &str) -> Result<Option<String>, String> {
     if trimmed.chars().any(char::is_whitespace) {
         return Err("proxy_url must not contain whitespace".to_string());
     }
-    let parsed = url::Url::parse(trimmed).map_err(|_| {
-        "proxy_url must be a valid URL such as http://127.0.0.1:7890".to_string()
-    })?;
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|_| "proxy_url must be a valid URL such as http://127.0.0.1:7890".to_string())?;
     if !SUPPORTED_PROXY_SCHEMES.contains(&parsed.scheme()) {
         return Err(format!(
             "proxy_url scheme '{}' is not supported; use http, https, socks5, or socks5h",

@@ -170,7 +170,10 @@ impl VideoGenerationRepository {
         Self::get_message(pool, id).await
     }
 
-    pub async fn add_asset(pool: &SqlitePool, input: NewVideoAsset) -> Result<VideoAsset, AppError> {
+    pub async fn add_asset(
+        pool: &SqlitePool,
+        input: NewVideoAsset,
+    ) -> Result<VideoAsset, AppError> {
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         sqlx::query("INSERT INTO videogen_assets (id,session_id,message_id,relative_path,mime_type,sha256,width,height,duration_ms,byte_size,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
@@ -537,24 +540,51 @@ mod tests {
         .expect("terminal");
 
         let first = VideoGenerationRepository::claim_callback_attempt(&pool, "t-cb", 2)
-            .await.expect("first claim").expect("first claim wins");
-        assert!(VideoGenerationRepository::claim_callback_attempt(&pool, "t-cb", 2)
-            .await.unwrap().is_none(), "a running delivery excludes other workers");
+            .await
+            .expect("first claim")
+            .expect("first claim wins");
+        assert!(
+            VideoGenerationRepository::claim_callback_attempt(&pool, "t-cb", 2)
+                .await
+                .unwrap()
+                .is_none(),
+            "a running delivery excludes other workers"
+        );
         VideoGenerationRepository::finish_callback_attempt(&pool, "t-cb", &first, false)
-            .await.unwrap();
+            .await
+            .unwrap();
         let second = VideoGenerationRepository::claim_callback_attempt(&pool, "t-cb", 2)
-            .await.unwrap().expect("failed claim released for retry");
-        assert!(VideoGenerationRepository::claim_callback_attempt(&pool, "t-cb", 2)
-            .await.unwrap().is_none());
+            .await
+            .unwrap()
+            .expect("failed claim released for retry");
+        assert!(
+            VideoGenerationRepository::claim_callback_attempt(&pool, "t-cb", 2)
+                .await
+                .unwrap()
+                .is_none()
+        );
         VideoGenerationRepository::finish_callback_attempt(&pool, "t-cb", &second, true)
-            .await.unwrap();
+            .await
+            .unwrap();
         sqlx::query("UPDATE videogen_tasks SET callback_attempts=0,callback_delivered=0 WHERE task_id='t-cb'").execute(&pool).await.unwrap();
-        let abandoned = VideoGenerationRepository::claim_callback_attempt(&pool, "t-cb", 8).await.unwrap().unwrap();
+        let abandoned = VideoGenerationRepository::claim_callback_attempt(&pool, "t-cb", 8)
+            .await
+            .unwrap()
+            .unwrap();
         sqlx::query("UPDATE videogen_tasks SET callback_claim_until='2000-01-01T00:00:00Z' WHERE task_id='t-cb'").execute(&pool).await.unwrap();
-        let recovered = VideoGenerationRepository::claim_callback_attempt(&pool, "t-cb", 8).await.unwrap().expect("expired worker lease is recoverable");
-        let stale_finish = VideoGenerationRepository::finish_callback_attempt(&pool, "t-cb", &abandoned, true).await.unwrap();
+        let recovered = VideoGenerationRepository::claim_callback_attempt(&pool, "t-cb", 8)
+            .await
+            .unwrap()
+            .expect("expired worker lease is recoverable");
+        let stale_finish =
+            VideoGenerationRepository::finish_callback_attempt(&pool, "t-cb", &abandoned, true)
+                .await
+                .unwrap();
         assert!(!stale_finish.callback_delivered);
-        let final_task = VideoGenerationRepository::finish_callback_attempt(&pool, "t-cb", &recovered, true).await.unwrap();
+        let final_task =
+            VideoGenerationRepository::finish_callback_attempt(&pool, "t-cb", &recovered, true)
+                .await
+                .unwrap();
         assert!(final_task.callback_delivered);
     }
 }

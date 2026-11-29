@@ -1075,7 +1075,7 @@ pub(crate) fn client_facing_model_catalog_entries(
                     description: &description,
                     upstream_model: to,
                     context_window: mapping.context_window,
-                max_context_window: mapping.max_context_window,
+                    max_context_window: mapping.max_context_window,
                     reasoning_levels: mapping.reasoning_levels.as_deref(),
                     supports_one_m: (platform == "claude")
                         .then_some(mapping.supports_1m == Some(true)),

@@ -371,11 +371,11 @@ impl ConfigWriteCoordinator {
         let earliest = ConfigSnapshotRepository::earliest_successful_write(pool, &target.id)
             .await?
             .ok_or_else(|| {
-            rollback_unavailable(
-                target_key,
-                "AI Switch has never written this client's config; there is nothing to restore",
-            )
-        })?;
+                rollback_unavailable(
+                    target_key,
+                    "AI Switch has never written this client's config; there is nothing to restore",
+                )
+            })?;
         Self::rollback_for_home(paths, pool, runtime, home, &earliest.id).await
     }
 

@@ -16,6 +16,44 @@ pub struct RouteUsageBreakdown {
     pub price_source: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RecordedCharge {
+    pub amount_micros: i64,
+    pub currency: String,
+}
+
+impl RecordedCharge {
+    /// Return a charge only when it is an explicit, positive upstream price
+    /// whose currency agrees with the populated amount field.
+    pub fn from_usage(usage: &RouteUsageBreakdown) -> Option<Self> {
+        if usage.price_source.as_deref() != Some("upstream") {
+            return None;
+        }
+
+        match usage.price_currency.as_deref() {
+            Some("usd") => {
+                usage
+                    .price_usd_micros
+                    .filter(|amount| *amount > 0)
+                    .map(|amount_micros| Self {
+                        amount_micros,
+                        currency: "usd".to_string(),
+                    })
+            }
+            Some("cny") => {
+                usage
+                    .price_cny_micros
+                    .filter(|amount| *amount > 0)
+                    .map(|amount_micros| Self {
+                        amount_micros,
+                        currency: "cny".to_string(),
+                    })
+            }
+            _ => None,
+        }
+    }
+}
+
 impl RouteUsageBreakdown {
     /// Overlay any field `other` reports onto `self`, keeping the existing value
     /// where `other` is empty.
@@ -70,6 +108,37 @@ pub struct RoutePoolUsageLog {
     /// Upstream response id, when one could be read from the response body.
     /// The join key against a CLI transcript entry for the same request.
     pub upstream_response_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrafficReplayCursor {
+    pub created_at: String,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrafficReplayEvent {
+    pub id: String,
+    pub created_at: String,
+    pub platform: String,
+    pub client_key: Option<String>,
+    pub account_id: Option<String>,
+    pub account_name: Option<String>,
+    pub success: Option<i64>,
+    pub attempt: Option<i64>,
+    pub duration_ms: Option<i64>,
+    pub requested_model: Option<String>,
+    pub upstream_model: Option<String>,
+    pub price_usd_micros: Option<i64>,
+    pub price_cny_micros: Option<i64>,
+    pub price_currency: Option<String>,
+    pub price_source: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrafficReplayPage {
+    pub events: Vec<TrafficReplayEvent>,
+    pub next_cursor: Option<TrafficReplayCursor>,
 }
 
 /// One proxied request as stored in `usage_events`, for the usage overview.

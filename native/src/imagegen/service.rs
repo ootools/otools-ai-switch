@@ -191,8 +191,8 @@ impl ImageGenerationService {
     ) -> Result<(Option<String>, Vec<super::protocol::GeneratedImage>), String> {
         let platform = crate::models::platform::PlatformId::parse(platform)
             .map_err(|error| error.to_string())?;
-        let proxy = build_proxy_state(state.pool.clone(), &state.route_proxy)
-            .with_platform_scope(platform);
+        let proxy =
+            build_proxy_state(state.pool.clone(), &state.route_proxy).with_platform_scope(platform);
         let mut headers = HeaderMap::new();
         headers.insert("content-type", HeaderValue::from_static("application/json"));
         let body = openai_images_body(model, prompt, count, size, quality);
@@ -224,7 +224,9 @@ impl ImageGenerationService {
             .get("id")
             .and_then(serde_json::Value::as_str)
             .map(ToOwned::to_owned);
-        let client = crate::services::http_client::build_outbound_http_client(Some(std::time::Duration::from_secs(30)))?;
+        let client = crate::services::http_client::build_outbound_http_client(Some(
+            std::time::Duration::from_secs(30),
+        ))?;
         let images = parse_openai_images_with_download(&bytes, &client).await?;
         if images.is_empty() {
             return Err("Image upstream returned no images".to_string());
@@ -268,9 +270,9 @@ fn validation(code: &'static str, message: &str) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::{create_memory_pool, run_migrations};
     use crate::database::repositories::route_credential_repository::RouteCredentialRepository;
     use crate::database::repositories::route_pool_repository::RoutePoolRepository;
+    use crate::database::{create_memory_pool, run_migrations};
     use axum::{response::IntoResponse, Json, Router};
     use serde_json::{json, Value};
     use std::sync::{Arc, Mutex};
@@ -287,11 +289,18 @@ mod tests {
             let captures = sink.clone();
             let image_url = image_url.clone();
             async move {
-                captures.lock().unwrap().push((uri.path().to_string(), headers.get("authorization").and_then(|value| value.to_str().ok()).map(str::to_owned)));
+                captures.lock().unwrap().push((
+                    uri.path().to_string(),
+                    headers
+                        .get("authorization")
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_owned),
+                ));
                 if uri.path() == "/asset.png" {
-                    ([ ("content-type", "image/png") ], PNG).into_response()
+                    ([("content-type", "image/png")], PNG).into_response()
                 } else {
-                    Json(json!({"data":[{"url":image_url,"revised_prompt":"a cat"}]})).into_response()
+                    Json(json!({"data":[{"url":image_url,"revised_prompt":"a cat"}]}))
+                        .into_response()
                 }
             }
         });
@@ -305,14 +314,29 @@ mod tests {
                 "from":"image-alias","to":"gpt-image-1","capabilities":["image.generate"]
             }]}).to_string(), "{}",
         ).await.unwrap();
-        RoutePoolRepository::replace_members(&pool, "codex", &[credential.id]).await.unwrap();
+        RoutePoolRepository::replace_members(&pool, "codex", &[credential.id])
+            .await
+            .unwrap();
         let temp = tempfile::tempdir().unwrap();
         let state = AppState {
             paths: crate::paths::AppPaths::from_data_dir(temp.path().to_path_buf()),
-            pool, config_writes: Default::default(), deeplink_protocols: Default::default(),
-            close_to_tray: Default::default(), route_proxy: Default::default(), event_broadcaster: Default::default(),
+            pool,
+            config_writes: Default::default(),
+            deeplink_protocols: Default::default(),
+            close_to_tray: Default::default(),
+            route_proxy: Default::default(),
+            event_broadcaster: Default::default(),
         };
-        let result = ImageGenerationService::execute(&state, "codex", "image-alias", "a cat", 1, "1024x1024", "auto").await;
+        let result = ImageGenerationService::execute(
+            &state,
+            "codex",
+            "image-alias",
+            "a cat",
+            1,
+            "1024x1024",
+            "auto",
+        )
+        .await;
         upstream.abort();
         let (_, images) = result.expect("URL result should become a usable image asset");
         assert_eq!(images.len(), 1);
@@ -320,7 +344,13 @@ mod tests {
         assert_eq!(images[0].mime_type, "image/png");
         assert_eq!(images[0].revised_prompt.as_deref(), Some("a cat"));
         let captures = captures.lock().unwrap();
-        assert_eq!(captures[0], ("/v1/images/generations".to_string(), Some("Bearer image-upstream-key".to_string())));
+        assert_eq!(
+            captures[0],
+            (
+                "/v1/images/generations".to_string(),
+                Some("Bearer image-upstream-key".to_string())
+            )
+        );
         assert_eq!(captures[1], ("/asset.png".to_string(), None));
     }
 
@@ -341,13 +371,25 @@ mod tests {
         let pool = create_memory_pool().await.unwrap();
         run_migrations(&pool).await.unwrap();
         let credential = RouteCredentialRepository::create(
-            &pool, "codex", "api", "image mock", None, "ok", None,
+            &pool,
+            "codex",
+            "api",
+            "image mock",
+            None,
+            "ok",
+            None,
             r#"{"api_key":"image-upstream-key"}"#,
             &json!({"base_url":base_url,"interface_format":"openai","model_mappings":[{
                 "from":"image-alias","to":"gpt-image-1","capabilities":["image.generate"]
-            }]}).to_string(), "{}",
-        ).await.unwrap();
-        RoutePoolRepository::replace_members(&pool, "codex", &[credential.id]).await.unwrap();
+            }]})
+            .to_string(),
+            "{}",
+        )
+        .await
+        .unwrap();
+        RoutePoolRepository::replace_members(&pool, "codex", &[credential.id])
+            .await
+            .unwrap();
         let temp = tempfile::tempdir().unwrap();
         let state = AppState {
             paths: crate::paths::AppPaths::from_data_dir(temp.path().to_path_buf()),
@@ -359,8 +401,15 @@ mod tests {
             event_broadcaster: Default::default(),
         };
         let result = ImageGenerationService::execute(
-            &state, "codex", "image-alias", "a cat", 1, "1024x1024", "auto",
-        ).await;
+            &state,
+            "codex",
+            "image-alias",
+            "a cat",
+            1,
+            "1024x1024",
+            "auto",
+        )
+        .await;
         upstream.abort();
         let (id, images) = result.expect("trusted native image request");
         assert_eq!(id.as_deref(), Some("local-image"));
@@ -372,7 +421,9 @@ mod tests {
         assert!(!records[0].0.contains_key("x-ai-switch-platform"));
         drop(records);
         let events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_events")
-            .fetch_one(&pool).await.unwrap();
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(events, 1);
         let log = state.route_proxy.live_log().snapshot();
         assert_eq!(log.len(), 1);
