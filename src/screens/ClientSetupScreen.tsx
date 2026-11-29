@@ -914,7 +914,7 @@ export function ClientSetupScreen({
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
           data-testid="client-setup-scroll-region"
         >
-          <div className="mx-auto w-full max-w-5xl px-8 py-5 sm:px-10">
+          <div className="mx-auto w-full max-w-5xl px-5 py-5 sm:px-6">
             {configWriteStale ? (
               <p
                 className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-[12px] font-semibold text-amber-900"
@@ -925,7 +925,7 @@ export function ClientSetupScreen({
               </p>
             ) : null}
 
-            <header className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 bg-white px-1 py-4 sm:gap-6 sm:px-2">
+            <header className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 bg-white px-4 py-4 sm:gap-6 sm:px-5">
               <div className="min-w-0 flex-1">
                 <h1 className="text-lg font-bold tracking-tight text-stone-900">接入目标</h1>
                 <p className="mt-1 text-[12px] text-stone-400">接口格式决定写入适配器与 API Key</p>
@@ -1099,7 +1099,7 @@ export function ClientSetupScreen({
         <footer className="shrink-0 border-t border-stone-200 bg-stone-100">
           <div
             aria-label="配置写入操作"
-            className="mx-auto flex w-full max-w-5xl shrink-0 items-center justify-between gap-3 px-8 py-3 sm:px-10"
+            className="mx-auto flex w-full max-w-5xl shrink-0 items-center justify-between gap-3 px-5 py-3 sm:px-6"
             role="group"
           >
             <div className="flex min-w-0 items-center gap-2">
