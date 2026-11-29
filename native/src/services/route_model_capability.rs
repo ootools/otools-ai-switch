@@ -603,9 +603,12 @@ pub(crate) fn model_matches_with_baseline(
     };
 
     if capability.mappings.is_empty() {
-        return effective_baseline_models(platform, baseline_models)
-            .iter()
-            .any(|model| model.eq_ignore_ascii_case(requested_model));
+        // Claude Code's role aliases are opt-in: an unconfigured slot must not
+        // send the synthetic alias straight to an arbitrary upstream account.
+        return platform != "claude"
+            && effective_baseline_models(platform, baseline_models)
+                .iter()
+                .any(|model| model.eq_ignore_ascii_case(requested_model));
     }
 
     specific_mapping_for_request(&capability.mappings, requested_model, mode).is_some()
@@ -934,7 +937,7 @@ pub(crate) fn advertised_model_catalog_entries_with_baseline_and_capability(
             .filter(|mapping| mapping_declares(mapping, capability_filter))
             .map(|mapping| mapping.to.trim())
             .filter(|to| !to.is_empty());
-        if !capability.mappings.is_empty() && fallback_target.is_none() {
+        if fallback_target.is_none() && (platform == "claude" || !capability.mappings.is_empty()) {
             continue;
         }
         for model in effective_baseline_models(platform, baseline_models) {
@@ -1497,6 +1500,19 @@ mod tests {
         );
         assert_eq!(requested_model_from_body(br#"{"model":""}"#), None);
         assert_eq!(requested_model_from_body(b"not-json"), None);
+    }
+
+    #[test]
+    fn empty_claude_mappings_do_not_advertise_unconfigured_role_aliases() {
+        let empty = parse_model_capability(r#"{"model_mappings":[]}"#);
+        assert!(advertised_model_ids("claude", &[empty.clone()]).is_empty());
+        let sonnet = parse_model_capability(
+            r#"{"model_mappings":[{"from":"claude-sonnet-alias","to":"provider-sonnet"}]}"#,
+        );
+        assert_eq!(
+            advertised_model_ids("claude", &[empty, sonnet]),
+            vec!["claude-sonnet-alias"],
+        );
     }
 
     #[test]

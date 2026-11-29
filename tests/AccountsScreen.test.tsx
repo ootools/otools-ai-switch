@@ -4040,6 +4040,138 @@ describe("AccountsScreen", () => {
     expect(screen.getByLabelText("API Key")).toHaveValue("sk-from-file-123456");
   });
 
+  it.each(["create", "edit"] as const)(
+    "shows generic-first mapping tabs for every protocol in the unified %s form",
+    async (mode) => {
+      renderScreen();
+      if (mode === "create") {
+        await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
+      } else {
+        await userEvent.click(await screen.findByRole("button", { name: "编辑 API Account" }));
+      }
+
+      const formatLabel = mode === "create" ? "接口格式" : "编辑接口格式";
+      for (const protocol of ["openai", "openai-responses", "anthropic", "gemini"]) {
+        await userEvent.selectOptions(screen.getByLabelText(formatLabel), protocol);
+        const mappingTabs = screen.getAllByRole("tab").filter((tab) =>
+          ["通用映射", "ClaudeCode 专用映射"].includes(tab.textContent ?? ""),
+        );
+        expect(mappingTabs.map((tab) => tab.textContent)).toEqual([
+          "通用映射", "ClaudeCode 专用映射",
+        ]);
+        expect(mappingTabs[0]).toHaveAttribute("aria-selected", "true");
+        await userEvent.click(mappingTabs[1]);
+        expect(screen.getByLabelText("请求模型 1")).toHaveValue("claude-sonnet-alias");
+        expect(screen.getByLabelText("请求模型 6")).toHaveValue("claude-model");
+        await userEvent.click(mappingTabs[0]);
+      }
+    },
+  );
+
+  it.each(["openai", "openai-responses", "anthropic", "gemini"])(
+    "saves an edited anyrouter %s account without requiring empty Claude slots",
+    async (protocol) => {
+      const api = {
+        ...credentialsFixture[1],
+        display_name: "anyrouter",
+        config_json: JSON.stringify({
+          base_url: "https://anyrouter.top/v1",
+          interface_format: protocol,
+          responses_plaintext_reasoning_compat: "off",
+          model_mappings: [
+            ...["claude-sonnet-alias", "claude-opus-alias", "claude-fable-alias",
+              "claude-haiku-alias", "claude-subagent", "claude-model"].map((from) => ({ from, to: "" })),
+            { from: "gpt-5", to: "provider-gpt", context_window: 400_000 },
+          ],
+        }),
+      };
+      vi.mocked(listRouteCredentials).mockResolvedValue([api]);
+      vi.mocked(updateRouteCredential).mockResolvedValue(api);
+      renderScreen();
+
+      await userEvent.click(await screen.findByRole("button", { name: "编辑 anyrouter" }));
+      await userEvent.clear(screen.getByLabelText("上游模型 1"));
+      await userEvent.type(screen.getByLabelText("上游模型 1"), "updated-gpt");
+      await userEvent.click(screen.getByRole("button", { name: "保存修改" }));
+
+      await waitFor(() => expect(updateRouteCredential).toHaveBeenCalled());
+      const config = JSON.parse(vi.mocked(updateRouteCredential).mock.calls[0][1].config_json);
+      expect(config.model_mappings).toEqual([
+        { from: "gpt-5", to: "updated-gpt", context_window: 400_000 },
+      ]);
+      expect(config.interface_format).toBe(protocol);
+      expect(config.responses_plaintext_reasoning_compat).toBe("off");
+      expect(screen.queryByText("模型映射需要同时填写请求模型和上游模型。")).not.toBeInTheDocument();
+    },
+  );
+
+  it("saves only configured Claude slots with their 1M flag from the unified create form", async () => {
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
+    await userEvent.type(screen.getByLabelText("API 账号名称"), "Optional Claude slots");
+    await userEvent.type(screen.getByLabelText("API Key"), "sk-test");
+    await userEvent.click(screen.getByRole("tab", { name: "ClaudeCode 专用映射" }));
+    await userEvent.type(screen.getByLabelText("上游模型 1"), "provider-sonnet");
+    await userEvent.click(screen.getByLabelText("声明支持 1M 1"));
+    await userEvent.type(screen.getByLabelText("上游模型 2"), "   ");
+    await userEvent.click(screen.getByRole("button", { name: "保存账号" }));
+
+    await waitFor(() => expect(createApiRouteCredential).toHaveBeenCalled());
+    expect(JSON.parse(vi.mocked(createApiRouteCredential).mock.calls[0][0].model_mappings_json)).toEqual([
+      { from: "claude-sonnet-alias", to: "provider-sonnet", label: "Sonnet", supports_1m: true },
+    ]);
+  });
+
+  it.each([
+    ["custom-model", ""],
+    ["", "provider-model"],
+  ])("still rejects an incomplete generic mapping (%s -> %s)", async (from, to) => {
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
+    await userEvent.type(screen.getByLabelText("API 账号名称"), "Incomplete generic mapping");
+    await userEvent.type(screen.getByLabelText("API Key"), "sk-test");
+    await userEvent.click(screen.getByRole("button", { name: "新增映射" }));
+    if (from) await userEvent.type(screen.getByLabelText("请求模型 1"), from);
+    if (to) await userEvent.type(screen.getByLabelText("上游模型 1"), to);
+    await userEvent.click(screen.getByRole("button", { name: "保存账号" }));
+
+    expect(await screen.findAllByText("模型映射需要同时填写请求模型和上游模型。")).not.toHaveLength(0);
+    expect(createApiRouteCredential).not.toHaveBeenCalled();
+  });
+
+  it("preserves configured Claude slots when one-click setup replaces generic mappings", async () => {
+    const api = {
+      ...credentialsFixture[1],
+      config_json: JSON.stringify({
+        base_url: "https://api.example.com/v1",
+        interface_format: "anthropic",
+        model_mappings: [
+          { from: "claude-sonnet-alias", to: "provider-sonnet", label: "Custom Sonnet", supports_1m: true },
+          { from: "old-generic", to: "old-upstream" },
+        ],
+      }),
+    };
+    vi.mocked(listRouteCredentials).mockResolvedValue([api]);
+    vi.mocked(updateRouteCredential).mockResolvedValue(api);
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "编辑 API Account" }));
+    await userEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+    await screen.findByText(/已获取 2 个模型/);
+    await userEvent.click(screen.getByRole("button", { name: "一键设置" }));
+    await userEvent.click(screen.getByRole("tab", { name: "ClaudeCode 专用映射" }));
+    expect(screen.getByLabelText("上游模型 1")).toHaveValue("provider-sonnet");
+    expect(screen.getByLabelText("声明支持 1M 1")).toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "保存修改" }));
+
+    await waitFor(() => expect(updateRouteCredential).toHaveBeenCalled());
+    const config = JSON.parse(vi.mocked(updateRouteCredential).mock.calls[0][1].config_json);
+    expect(config.model_mappings).toEqual([
+      { from: "claude-sonnet-alias", to: "provider-sonnet", label: "Custom Sonnet", supports_1m: true },
+      { from: "gpt-4o", to: "gpt-4o" },
+      { from: "gpt-5", to: "gpt-5" },
+    ]);
+  });
+
   it("shows both mapping tabs for Claude Code accounts on the OpenAI protocol and defaults to generic mappings", async () => {
     renderScreen("claude");
 

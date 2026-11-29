@@ -1318,6 +1318,8 @@ export type ClaudeSlotAccount = {
   display_name: string;
   /** Prefixes the proxy accepts for `<prefix>/<alias>` ids of this account. */
   model_prefixes: string[];
+  /** This account's actual upstream ids from saved mappings and fetched models. */
+  upstream_models?: string[];
   mappings: ClaudeAccountSlotMapping[];
 };
 

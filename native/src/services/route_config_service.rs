@@ -74,6 +74,8 @@ pub struct ClaudeSlotAccount {
     pub model_prefixes: Vec<String>,
     /// The six Claude role mappings this account has configured (to non-empty models).
     pub mappings: Vec<ClaudeAccountSlotMapping>,
+    /// This account's actual upstream ids, never pool routing aliases.
+    pub upstream_models: Vec<String>,
 }
 
 /// One aggregate-mode view row: a role and every account that declares it.
@@ -923,7 +925,30 @@ impl RouteConfigService {
             .iter()
             .filter(|credential| credential.kind == "api")
             .map(|credential| {
-                let mappings = parse_model_capability(&credential.config_json)
+                let capability = parse_model_capability(&credential.config_json);
+                let mut upstream_models = capability
+                    .mappings
+                    .iter()
+                    .map(|mapping| mapping.to.trim())
+                    .filter(|model| !model.is_empty() && *model != "upstream-model")
+                    .map(str::to_string)
+                    .collect::<Vec<_>>();
+                if let Ok(config) = serde_json::from_str::<Value>(&credential.config_json) {
+                    if let Some(fetched_models) = config.get("fetched_models").and_then(Value::as_array) {
+                        upstream_models.extend(
+                            fetched_models
+                                .iter()
+                                .filter_map(|model| model.get("id").and_then(Value::as_str))
+                                .map(str::trim)
+                                .filter(|model| !model.is_empty() && *model != "upstream-model")
+                                .map(str::to_string),
+                        );
+                    }
+                }
+                upstream_models.sort();
+                upstream_models.dedup();
+
+                let mappings = capability
                     .mappings
                     .into_iter()
                     .filter(|mapping| {
@@ -947,6 +972,7 @@ impl RouteConfigService {
                     display_name: credential.display_name.clone(),
                     model_prefixes: accepted_prefixes(&credential.display_name, &credential.id),
                     mappings,
+                    upstream_models,
                 }
             })
             .collect()
@@ -998,6 +1024,7 @@ impl RouteConfigService {
                                 display_name: account.display_name.clone(),
                                 model_prefixes: account.model_prefixes.clone(),
                                 mappings: vec![mapping.clone()],
+                                upstream_models: account.upstream_models.clone(),
                             })
                     })
                     .collect::<Vec<_>>();
@@ -2468,6 +2495,42 @@ command = "npx"
             .find(|row| row.alias == "claude-opus-alias")
             .expect("opus aggregate row");
         assert_eq!(opus_row.accounts[0].mappings[0].model, "provider-opus");
+    }
+
+    #[tokio::test]
+    async fn claude_slot_accounts_expose_only_each_accounts_real_upstream_models() {
+        let (_app_dir, _paths, pool, _runtime) = config_write_context().await;
+        let mut credentials = Vec::new();
+        for (name, config) in [
+            ("Account A", serde_json::json!({
+                "interface_format": "openai",
+                "model_mappings": [
+                    {"from": "claude-sonnet-alias", "to": "provider-a"},
+                    {"from": "local-only-a", "to": "provider-general-a"},
+                    {"from": "local-duplicate-a", "to": "provider-a"},
+                    {"from": "claude-opus-alias", "to": " "}
+                ],
+                "fetched_models": [{"id": "fetched-a"}, {"id": " provider-a "}, {"id": " "}, {"id": null}]
+            })),
+            ("Account B", serde_json::json!({
+                "interface_format": "anthropic",
+                "model_mappings": [{"from": "claude-opus-alias", "to": "provider-b"}],
+                "fetched_models": []
+            })),
+        ] {
+            credentials.push(RouteCredentialRepository::create(
+                &pool, "codex", "api", name, None, "ok", None,
+                r#"{"api_key":"sk-test"}"#, &config.to_string(), "{}",
+            ).await.unwrap());
+        }
+        let accounts = RouteConfigService::claude_slot_accounts(&credentials);
+        let payload = serde_json::to_value(&accounts).unwrap();
+        assert_eq!(payload[0]["upstream_models"], serde_json::json!([
+            "fetched-a", "provider-a", "provider-general-a"
+        ]));
+        assert_eq!(payload[1]["upstream_models"], serde_json::json!(["provider-b"]));
+        assert_eq!(accounts[0].mappings.len(), 1);
+        assert_eq!(accounts[0].mappings[0].alias, "claude-sonnet-alias");
     }
 
     #[tokio::test]

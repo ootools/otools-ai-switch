@@ -123,6 +123,7 @@ const slotPlan: ClaudeSlotPlan = {
       id: "acct-a",
       display_name: "AcctA",
       model_prefixes: ["AcctA", "AcctA-acct"],
+      upstream_models: ["claude-haiku-4-5", "claude-sonnet-4-5", "provider-general-a", "fetched-a"],
       mappings: [
         { alias: "claude-sonnet-alias", model: "claude-sonnet-4-5", label: "Sonnet", supports_1m: true },
         { alias: "claude-haiku-alias", model: "claude-haiku-4-5", label: null, supports_1m: false },
@@ -132,6 +133,7 @@ const slotPlan: ClaudeSlotPlan = {
       id: "acct-b",
       display_name: "AcctB",
       model_prefixes: ["AcctB", "AcctB-acct"],
+      upstream_models: ["claude-opus-4-5", "provider-b"],
       mappings: [
         { alias: "claude-opus-alias", model: "claude-opus-4-5", label: "Opus", supports_1m: true },
       ],
@@ -780,6 +782,64 @@ describe("ClientSetupScreen", () => {
     await user.selectOptions(opusPicker, "acct-b");
     expect(screen.getByLabelText("Opus 上游模型")).toHaveValue("claude-opus-4-5");
     expect(screen.getByLabelText("Sonnet 上游模型")).toHaveValue("edited-sonnet");
+  });
+
+  it("filters Claude slot upstream suggestions by the selected account and saves the raw model", async () => {
+    const user = userEvent.setup();
+    setup();
+    await user.click(await screen.findByRole("button", { name: "设置 Claude Code 槽位映射" }));
+    await screen.findByRole("dialog");
+    const choicesFor = (label: string) => {
+      const input = screen.getByLabelText(label);
+      const list = document.getElementById(input.getAttribute("list") ?? "");
+      return Array.from(list?.querySelectorAll("option") ?? [], (option) => option.value);
+    };
+
+    expect(choicesFor("Sonnet 上游模型")).toEqual([
+      "claude-haiku-4-5", "claude-sonnet-4-5", "provider-general-a", "fetched-a",
+    ]);
+    expect(choicesFor("Opus 上游模型")).toEqual(["claude-opus-4-5", "provider-b"]);
+    await user.selectOptions(screen.getByLabelText("Sonnet 路由账号"), "acct-b");
+    expect(choicesFor("Sonnet 上游模型")).toEqual(["claude-opus-4-5", "provider-b"]);
+    expect(screen.getByLabelText("Sonnet 上游模型")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Sonnet 上游模型"), { target: { value: "provider-b" } });
+    await user.click(screen.getByRole("button", { name: "保存槽位设置" }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalled());
+    const saved = JSON.parse(vi.mocked(saveSettings).mock.calls[0][0].claude_slot_overrides_json ?? "{}");
+    expect(saved.precise.slots["claude-sonnet-alias"].model).toBe("AcctB/claude-sonnet-alias");
+    const accountWrite = vi.mocked(updateClaudeAccountSlotMappings).mock.calls.find(([id]) => id === "acct-b");
+    expect(JSON.parse(accountWrite?.[1] ?? "[]")).toContainEqual(expect.objectContaining({
+      from: "claude-sonnet-alias", to: "provider-b",
+    }));
+  });
+
+  it("clears upstream suggestions and disables the input when no routing account is selected", async () => {
+    const user = userEvent.setup();
+    setup();
+    await user.click(await screen.findByRole("button", { name: "设置 Claude Code 槽位映射" }));
+    await screen.findByRole("dialog");
+    await user.selectOptions(screen.getByLabelText("Sonnet 路由账号"), "");
+    const input = screen.getByLabelText("Sonnet 上游模型");
+    expect(input).toBeDisabled();
+    expect(input).toHaveValue("");
+    const list = document.getElementById(input.getAttribute("list") ?? "");
+    expect(list?.querySelectorAll("option")).toHaveLength(0);
+  });
+
+  it("uses only the selected account's configured targets with an older slot plan", async () => {
+    vi.mocked(getClaudeSlotPlan).mockResolvedValue({
+      ...slotPlan,
+      accounts: slotPlan.accounts.map((account) => ({ ...account, upstream_models: undefined })),
+    });
+    const user = userEvent.setup();
+    setup();
+    await user.click(await screen.findByRole("button", { name: "设置 Claude Code 槽位映射" }));
+    await screen.findByRole("dialog");
+    const input = screen.getByLabelText("Sonnet 上游模型");
+    const list = document.getElementById(input.getAttribute("list") ?? "");
+    expect(Array.from(list?.querySelectorAll("option") ?? [], (option) => option.value)).toEqual([
+      "claude-sonnet-4-5", "claude-haiku-4-5",
+    ]);
   });
 
   it("pins a slot to the selected account's accepted prefix, never another account's", async () => {

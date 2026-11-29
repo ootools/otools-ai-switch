@@ -21191,6 +21191,51 @@ data: [DONE]\n\n";
     }
 
     #[test]
+    fn claude_aggregate_routing_requires_configured_slots_for_every_upstream_protocol() {
+        for protocol in ["openai", "openai-responses", "anthropic", "gemini"] {
+            let unmapped = api_credential_with_config(
+                "unmapped",
+                &json!({"interface_format": protocol, "model_mappings": []}).to_string(),
+            );
+            let generic = api_credential_with_config(
+                "generic",
+                &json!({"interface_format": protocol, "model_mappings": [
+                    {"from": "gpt-5", "to": "provider-gpt"}
+                ]})
+                .to_string(),
+            );
+            let configured = api_credential_with_config(
+                "configured",
+                &json!({"interface_format": protocol, "model_mappings": [
+                    {"from": "claude-sonnet-alias", "to": "provider-sonnet"}
+                ]})
+                .to_string(),
+            );
+            let candidates = vec![unmapped.clone(), generic.clone(), configured];
+            let selected =
+                filter_credentials_for_model("claude", candidates.clone(), Some("claude-sonnet-alias"));
+            assert_eq!(
+                selected
+                    .iter()
+                    .map(|item| item.display_name.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["configured"],
+                "protocol={protocol}",
+            );
+            assert!(
+                filter_credentials_for_model("claude", candidates, Some("claude-opus-alias"),)
+                    .is_empty(),
+                "unconfigured slots must not route: {protocol}"
+            );
+            assert_eq!(
+                filter_credentials_for_model("codex", vec![unmapped, generic], Some("gpt-5"),).len(),
+                1,
+                "generic mappings remain routable: {protocol}"
+            );
+        }
+    }
+
+    #[test]
     fn filter_credentials_for_model_keeps_fallback_accounts_for_unmatched_models() {
         let wildcard = api_credential_with_config("wildcard", r#"{"model_mappings":[]}"#);
         let sol = api_credential_with_config(

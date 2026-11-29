@@ -1162,7 +1162,8 @@ function normalizeModelMappings(mappings: ModelMapping[], platform: PlatformKey)
     if (!from && !to) {
       continue;
     }
-    if (platform === "claude" && isClaudeTemplateSource(from) && !to) {
+    // Fixed Claude slots are optional regardless of pool identity or protocol.
+    if (isClaudeTemplateSource(from) && !to) {
       continue;
     }
     if (!from || !to) {
@@ -1190,7 +1191,11 @@ function normalizeModelMappings(mappings: ModelMapping[], platform: PlatformKey)
     // Gate on the role, not just the checkbox: a stored flag from before Haiku
     // and the Subagent/fallback rows lost their checkbox would otherwise survive
     // every save, since a hidden checkbox can never clear it.
-    if (platform === "claude" && mapping.supports_1m === true && claudeAliasSupportsOneM(from)) {
+    if (
+      (platform === "claude" || isClaudeRoleMapping(mapping)) &&
+      mapping.supports_1m === true &&
+      claudeAliasSupportsOneM(from)
+    ) {
       normalizedMapping.supports_1m = true;
     }
     // Codex advertises these two per alias; Claude states its context tier
@@ -2576,7 +2581,7 @@ function CodexMappingCapabilityFields({
   );
 }
 
-/** Which half of an Anthropic account's mappings the editor is showing. */
+/** Which half of a text account's mappings the editor is showing. */
 type MappingTab = "general" | "claude";
 
 /** Aliases Claude Code drives through fixed `/model` slots + subagent/fallback. */
@@ -2591,7 +2596,6 @@ function ModelMappingsEditor({
   error,
   fetchError,
   fetchedModels = [],
-  interfaceFormat,
   isFetchingModels = false,
   label,
   onChange,
@@ -2600,16 +2604,14 @@ function ModelMappingsEditor({
   value,
 }: ModelMappingsEditorProps) {
   const mediaMapping = isMediaCapability(capabilityFilter);
-  // Unified pool: every account is platform="codex". What distinguishes a
-  // Claude-Code account is its Anthropic wire format, not the pool identity.
-  // The fixed role slots therefore key off interface_format instead.
-  const isClaude = !mediaMapping && (platform === "claude" || interfaceFormat === "anthropic");
-  const showMappingTabs = isClaude && !mediaMapping;
+  // Claude Code can route through every text protocol in the unified pool.
+  // Its optional role slots must not depend on the account's platform or dialect.
+  const showMappingTabs = !mediaMapping;
   const [mappingTab, setMappingTab] = useState<MappingTab>("general");
   // Context and reasoning settings belong only to the general text model list.
   const isCodex = !mediaMapping && platform === "codex";
   const templateValues = new Set<string>(claudeRoleTemplates.map((template) => template.value));
-  const rows = isClaude
+  const rows = showMappingTabs
     ? [
         ...claudeRoleTemplates.map((template) => {
           const existing = value.find((mapping) => mapping.from.trim() === template.value);
@@ -2634,7 +2636,7 @@ function ModelMappingsEditor({
   ).length;
   const modelListId = `${platform}-${label}-fetched-models`.replace(/[^a-zA-Z0-9_-]/g, "-");
   const sourceOptions =
-    isClaude
+    showMappingTabs
       ? [
           ...claudeModelSources,
           ...value
@@ -2667,7 +2669,15 @@ function ModelMappingsEditor({
   };
 
   const oneClickSetup = () => {
-    onChange(mappingsWithMediaCapability(buildOneClickMappings(fetchedModels, rows), capabilityFilter));
+    const claudeRows = showMappingTabs ? rows.filter(isClaudeRoleMapping) : [];
+    const generalRows = showMappingTabs ? rows.filter((mapping) => !isClaudeRoleMapping(mapping)) : rows;
+    const fetchedGeneralModels = showMappingTabs
+      ? fetchedModels.filter((model) => !CLAUDE_ROLE_ALIASES.has(model.id.trim()))
+      : fetchedModels;
+    onChange(mappingsWithMediaCapability([
+      ...claudeRows,
+      ...buildOneClickMappings(fetchedGeneralModels, generalRows),
+    ], capabilityFilter));
   };
 
   const showGeneralRows = !showMappingTabs || mappingTab === "general";
@@ -2730,18 +2740,18 @@ function ModelMappingsEditor({
           ariaLabel={`${label}类型`}
           onChange={setMappingTab}
           tabs={[
-            { value: "claude", label: "ClaudeCode 专用映射" },
             { value: "general", label: "通用映射" },
+            { value: "claude", label: "ClaudeCode 专用映射" },
           ]}
           value={mappingTab}
         />
       ) : null}
       <p className="text-[11px] font-medium leading-5 text-stone-500">
         {showMappingTabs && mappingTab === "claude"
-          ? "这里配置 Claude Code 的 6 个固定槽位（/model 菜单四个角色 + Subagent + 兜底），与客户端配置的槽位映射共用同一份数据。"
+          ? "这里配置 Claude Code 的 6 个固定槽位（/model 菜单四个角色 + Subagent + 兜底），与客户端配置的槽位映射共用同一份数据。均为选填，未填写上游模型的槽位不参与 Claude Code 聚合路由。"
           : "留空表示不改写模型；获取列表只用于辅助选择，只有保存账号时才写入映射。"}
-        {showClaudeRows && isClaude ? " 勾选 1M 会声明该 Claude 角色支持 1M 上下文。" : ""}
-        {showClaudeRows && isClaude
+        {showClaudeRows && showMappingTabs ? " 勾选 1M 会声明该 Claude 角色支持 1M 上下文。" : ""}
+        {showClaudeRows && showMappingTabs
           ? " 配置 Subagent 后需要重新写入客户端配置才会生效；默认兜底模型让未匹配的请求也能落到该账号。"
           : ""}
         {showGeneralRows && isCodex
@@ -2773,7 +2783,7 @@ function ModelMappingsEditor({
         {visibleRows.length === 0 ? (
           <div className="rounded-lg border border-dashed border-stone-200 bg-white px-3 py-3 text-[12px] font-medium text-stone-500">
             {showMappingTabs && mappingTab === "claude"
-              ? "尚无 ClaudeCode 专用映射。四个 /model 角色 + Subagent + 兜底槽位会在保存时一并写入。"
+              ? "尚无 ClaudeCode 专用映射。槽位均为选填，仅保存已填写上游模型的映射。"
               : "暂无模型映射。需要改写上游模型时或者该上游模型有限时再新增。"}
           </div>
         ) : (
@@ -2888,7 +2898,7 @@ function ModelMappingsEditor({
                 <div className="grid gap-2 rounded-lg border border-stone-200 bg-white p-2" key={rowKey}>
                   {rowControls}
                   <ImageMappingCapabilityFields
-                    index={index}
+                    index={displayIndex}
                     mapping={mapping}
                     onPatch={(patch) => updateRow(index, patch)}
                     showImageGeneration={platform === "gemini"}
@@ -2903,12 +2913,12 @@ function ModelMappingsEditor({
               >
                 {rowControls}
                 <CodexMappingCapabilityFields
-                  index={index}
+                  index={displayIndex}
                   mapping={mapping}
                   onPatch={(patch) => updateRow(index, patch)}
                 />
                 <ImageMappingCapabilityFields
-                  index={index}
+                  index={displayIndex}
                   mapping={mapping}
                   onPatch={(patch) => updateRow(index, patch)}
                   showImageGeneration
