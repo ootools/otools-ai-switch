@@ -26,8 +26,8 @@
 - [x] Modify only the batch panel in AccountsScreen.tsx; remove its superseded outside-click listener and preserve existing filter callbacks.
 - [x] Adapt CodexChannelsScreen/AccountsScreen tests from native selectOptions to user-visible listbox actions and add a batch portal regression.
 - [x] Run focused suites, then all tests and production build.
-- [ ] Use isolated preview to compare trigger geometry and inspect open panels in light/dark themes and narrow viewports.
-- [ ] Review the scoped diff and record verification. Leave changes uncommitted/unpublished.
+- [x] Use isolated preview to compare trigger geometry and inspect open panels in light/dark themes and narrow viewports.
+- [x] Review the scoped diff and record verification. Commit only on explicit request; the user subsequently requested a commit. No version bump or publication.
 
 ## Execution record
 - Design approved by user: expanded option panels only.
@@ -35,4 +35,14 @@
 - GREEN: 11 component tests passed; supplier/Codex integration suites passed; final full suite 93 files / 982 tests passed. Production build/typecheck passed.
 - Visual QA: compared with the actual v0.6.1 released bundle, not a recreated baseline. Exact type/provider/batch x/y/width/height unchanged at 390, 640, 1024 and 1440 px after responsive animations settled.
 - Light/dark panels checked at 390/1024 px; no horizontal overflow or page errors. At 250px viewport height the provider list stayed within the viewport and keyboard End scrolled the final item into view.
-- Evidence: temporary supplier-panels-qa-Lni7z4/report.json and its screenshots. One read-only independent review is in progress; no version bump, commit or release.
+- Evidence: temporary supplier-panels-qa-Lni7z4/report.json and its screenshots. Read-only independent review completed; its three important interaction findings are covered by the follow-up below. The initial implementation was already committed in 4111619 before this continuation.
+
+## Final review follow-up (2026-11-29)
+- Scope: keep the approved trigger styling/layout and all unrelated Gemini/install-advisory work unchanged. The user's subsequent “提交 / 继续” request authorizes a local follow-up commit, not a push or release.
+- Final: fixed repeated single-select activation emitting an unnecessary change — `does not emit a change when the current option is activated` RED→GREEN; full suite 988/988.
+- Final: fixed simultaneous panels on click-only activation — `closes the previous filter for click-only activation without pointer events` RED→GREEN; full suite 988/988.
+- Final: fixed stale position after batch label/content changes without resetting keyboard focus — `repositions after anchor and content changes without resetting keyboard focus` RED→GREEN; full suite 988/988. Positioning and open-only initial focus now have separate lifecycles; equal coordinates do not queue another state change.
+- Verification: all three new regressions first failed for the reviewed behavior; component suite 14/14, full frontend suite 93 files / 988 tests, and `pnpm build` passed. Existing ocrad.js externalization/eval and bundle-size build warnings remain unrelated to this change.
+- Isolated production-preview QA rerun: exact trigger geometry still matches the v0.6.1 released bundle at 390/640/1024/1440 px; light/dark panels, narrow/short viewport clipping and scroll checks passed with zero page errors. Click-only switching and batch selection focus/position also passed in the real built UI at 390/600/620/640 px.
+- Evidence: temporary `supplier-panels-qa-dfMDU6/report.json`, screenshots, `supplier-panels-review-interactions.log`, and `supplier-panels-review-tests.log`.
+- Final: minor (deferred): the pre-existing keyboard-only “clear batch filters” action removes its focused button, so focus may leave the still-open menu. This is not introduced by the panel styling; it remains outside this final important-finding fix pass.

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { MotionMenu } from "../motion/MotionPrimitives";
 
@@ -30,45 +30,59 @@ export function SupplierFilterMenu({ open, anchorRef, ariaLabel, role, id, minWi
     trigger?.focus();
   };
 
+  const place = useCallback(() => {
+    const anchor = anchorRef.current;
+    const panel = panelRef.current;
+    if (!anchor || !panel) return;
+    const rect = anchor.getBoundingClientRect();
+    const width = Math.min(Math.max(rect.width, minWidth), window.innerWidth - 16);
+    const below = Math.max(0, window.innerHeight - rect.bottom - 14);
+    const above = Math.max(0, rect.top - 14);
+    const desiredHeight = Math.min(320, panel.scrollHeight || 320);
+    const upward = below < desiredHeight && above > below;
+    const maxHeight = Math.min(320, upward ? above : below);
+    const next = {
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+      top: upward ? Math.max(8, rect.top - Math.min(desiredHeight, maxHeight) - 6) : rect.bottom + 6,
+      width,
+      maxHeight,
+    };
+    setPosition((current) => current.left === next.left && current.top === next.top
+      && current.width === next.width && current.maxHeight === next.maxHeight ? current : next);
+  }, [anchorRef, minWidth]);
+
+  // Batch labels/content can reflow the toolbar without a window resize or scroll.
+  // Reposition after renders, but do not reset keyboard focus on multi-selection.
+  useLayoutEffect(() => {
+    if (open) place();
+  });
+
   useLayoutEffect(() => {
     if (!open) return;
-    typeAheadRef.current = { text: "", at: 0 };
-    const place = () => {
-      const anchor = anchorRef.current;
-      const panel = panelRef.current;
-      if (!anchor || !panel) return;
-      const rect = anchor.getBoundingClientRect();
-      const width = Math.min(Math.max(rect.width, minWidth), window.innerWidth - 16);
-      const below = Math.max(0, window.innerHeight - rect.bottom - 14);
-      const above = Math.max(0, rect.top - 14);
-      const desiredHeight = Math.min(320, panel.scrollHeight || 320);
-      const upward = below < desiredHeight && above > below;
-      const maxHeight = Math.min(320, upward ? above : below);
-      setPosition({
-        left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
-        top: upward ? Math.max(8, rect.top - Math.min(desiredHeight, maxHeight) - 6) : rect.bottom + 6,
-        width,
-        maxHeight,
-      });
-    };
-    const dismissOutside = (event: PointerEvent) => {
+    const dismissOutside = (event: Event) => {
       const target = event.target as Node | null;
       if (target && !anchorRef.current?.contains(target) && !panelRef.current?.contains(target)) closeRef.current();
     };
-    place();
-    const selected = panelRef.current?.querySelector<HTMLElement>('[aria-selected="true"], [aria-checked="true"]')
-      ?? panelRef.current?.querySelector<HTMLElement>('[role="option"], [role="menuitemcheckbox"]');
-    (selected ?? panelRef.current)?.focus();
-    selected?.scrollIntoView?.({ block: "nearest" });
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("focusin", dismissOutside);
     return () => {
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
       document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("focusin", dismissOutside);
     };
-  }, [open, anchorRef, minWidth]);
+  }, [open, anchorRef, place]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    typeAheadRef.current = { text: "", at: 0 };
+    const selected = panelRef.current?.querySelector<HTMLElement>('[aria-selected="true"], [aria-checked="true"]')
+      ?? panelRef.current?.querySelector<HTMLElement>('[role="option"], [role="menuitemcheckbox"]');
+    (selected ?? panelRef.current)?.focus();
+    selected?.scrollIntoView?.({ block: "nearest" });
+  }, [open]);
 
   const navigate = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {

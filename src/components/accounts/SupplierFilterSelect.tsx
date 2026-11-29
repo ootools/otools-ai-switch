@@ -21,7 +21,7 @@ export function SupplierFilterSelect({ ariaLabel, label, value, options, onChang
   const valueId = `${menuId}-value`;
   const selectedLabel = options.find((option) => option.value === value)?.label ?? "";
   const choose = (next: string) => {
-    onChange(next);
+    if (next !== value) onChange(next);
     setOpen(false);
     triggerRef.current?.focus();
   };
