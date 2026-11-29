@@ -23,7 +23,8 @@ use crate::services::route_model_capability::{
     advertised_model_catalog_entries_with_baseline, catalog_member_inputs, catalog_members,
     client_facing_model_catalog_entries, codex_default_context_window,
     codex_model_catalog_payload_with_baseline, default_third_party_reasoning_levels,
-    normalize_reasoning_levels, parse_model_capability,
+    mapping_declares_one_m_context, normalize_reasoning_levels, parse_model_capability,
+    supports_requested_model_with_mode, ModelMatchMode,
 };
 use crate::services::route_pool_model_mode::{accepted_prefixes, PoolModelMode};
 use crate::services::settings_service::SettingsService;
@@ -844,7 +845,57 @@ impl RouteConfigService {
 
         let account_mappings = Self::claude_pool_mappings(pool).await?;
         let settings = SettingsService::load(paths).await?;
+        // Membership and routing mode both resolve the one unified `codex` pool.
+        // `claude` here selects native request aliases, not a separate account pool
+        // or the upstream-name catalog used by third-party Messages clients.
+        let credentials = Self::pool_member_credentials(pool, platform).await?;
+        let members = catalog_members(&catalog_member_inputs(&credentials));
+        let mode = RoutePoolRepository::model_mode(pool, platform.as_str()).await?;
+        let mut model_picker_models = advertised_model_catalog_entries_with_baseline(
+            platform.as_str(), &members, mode, None,
+        )
+        .into_iter()
+        .filter(|model| {
+            let lower = model.base_id.to_ascii_lowercase();
+            if !lower.ends_with("[1m]")
+                || !(lower.starts_with("claude-") || lower.starts_with("anthropic/claude-"))
+            {
+                return true;
+            }
+            // The public catalog expands 1M when any source declares it, but
+            // native routing can still select every matching source (including
+            // a catch-all). Offer this option only when all possible targets
+            // support it, just like the default role slots do.
+            members
+                .iter()
+                .filter(|member| {
+                    mode == PoolModelMode::Aggregate
+                        || model.id.eq_ignore_ascii_case(&format!(
+                            "{}/{}", member.prefix, model.base_id,
+                        ))
+                })
+                .filter(|member| {
+                    supports_requested_model_with_mode(
+                        platform.as_str(),
+                        &member.capability,
+                        Some(&model.base_id),
+                        ModelMatchMode::NativeAlias,
+                    )
+                })
+                .all(|member| {
+                    mapping_declares_one_m_context(
+                        &member.capability.mappings,
+                        &model.base_id,
+                        ModelMatchMode::NativeAlias,
+                    )
+                })
+        })
+        .map(|model| model.id)
+        .collect::<Vec<_>>();
+        model_picker_models.sort();
+        model_picker_models.dedup();
         let automatic = ClaudeEnvPlan {
+            model_picker_models,
             auto_compact_window: settings
                 .long_conversation_enabled
                 .then_some(settings.long_conversation_compact_window),
@@ -863,7 +914,6 @@ impl RouteConfigService {
                 settings.claude_client_config_json.as_deref(),
             ),
         };
-        let mode = RoutePoolRepository::model_mode(pool, PlatformId::Claude.as_str()).await?;
         let overrides = parse_claude_slot_overrides(settings.claude_slot_overrides_json.as_deref());
         Ok(Self::apply_claude_slot_overrides(
             automatic,
@@ -992,18 +1042,7 @@ impl RouteConfigService {
         // the *current* mode, not the upstream names a third-party Claude client
         // would see. `advertised_*` uses alias / `<account>/alias` accordingly.
         let credentials = Self::pool_member_credentials(pool, PlatformId::Claude).await?;
-        let members = catalog_members(&catalog_member_inputs(&credentials));
-        let mut available_models = advertised_model_catalog_entries_with_baseline(
-            PlatformId::Claude.as_str(),
-            &members,
-            mode,
-            None,
-        )
-        .into_iter()
-        .map(|model| model.id)
-        .collect::<Vec<_>>();
-        available_models.sort();
-        available_models.dedup();
+        let available_models = plan.model_picker_models.clone();
 
         let accounts = Self::claude_slot_accounts(&credentials);
         let account_mappings = Self::claude_pool_mappings(pool).await?;
@@ -3155,6 +3194,244 @@ command = "npx"
         );
     }
 
+    fn picker_model_ids(config: &Value) -> Vec<String> {
+        config["modelPicker"]["options"]
+            .as_array()
+            .expect("Claude Code modelPicker.options must be written automatically")
+            .iter()
+            .map(|row| row["model"].as_str().expect("model id").to_string())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn claude_model_picker_automatically_uses_unified_codex_pool_aliases() {
+        let fixture = ServiceFixture::new().await;
+        let mappings = r#"{"interface_format":"chat","model_mappings":[{"from":"coder","to":"provider-code"},{"from":"claude-sonnet-alias","to":"provider-sonnet"}]}"#;
+        seed_named_pool_member(&fixture.pool, "codex", "AnyRouter", mappings).await;
+        seed_named_pool_member(&fixture.pool, "codex", "Second", mappings).await;
+
+        let config = write_claude_config_with_pool(
+            &fixture.home,
+            &fixture.paths,
+            &fixture.pool,
+            &fixture.runtime,
+        )
+        .await;
+        assert_eq!(
+            picker_model_ids(&config),
+            vec!["claude-sonnet-alias", "coder"]
+        );
+        assert_eq!(
+            config["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"],
+            "claude-sonnet-alias"
+        );
+        assert_ne!(config["modelPicker"]["replaceBuiltInOptions"], true);
+        assert!(!config.to_string().contains("provider-code"));
+        assert_eq!(
+            config,
+            write_claude_config_with_pool(
+                &fixture.home,
+                &fixture.paths,
+                &fixture.pool,
+                &fixture.runtime,
+            )
+            .await,
+            "repeated config writes must not duplicate picker rows",
+        );
+    }
+
+    #[tokio::test]
+    async fn claude_model_picker_refresh_tracks_unified_routing_mode_and_drift() {
+        let fixture = ServiceFixture::new().await;
+        let mappings = r#"{"interface_format":"chat","model_mappings":[{"from":"coder","to":"provider-code"}]}"#;
+        seed_named_pool_member(&fixture.pool, "codex", "AnyRouter", mappings).await;
+        seed_named_pool_member(&fixture.pool, "codex", "Second", mappings).await;
+        let config = write_claude_config_with_pool(
+            &fixture.home,
+            &fixture.paths,
+            &fixture.pool,
+            &fixture.runtime,
+        )
+        .await;
+        assert_eq!(picker_model_ids(&config), vec!["coder"]);
+        assert!(
+            !RouteConfigService::config_write_is_stale_for_home(
+                &fixture.paths,
+                &fixture.pool,
+                "http://127.0.0.1:43111",
+                "claude",
+                &fixture.home,
+                None,
+            )
+            .await
+        );
+        RoutePoolRepository::save_model_mode(&fixture.pool, "codex", PoolModelMode::Precise)
+            .await
+            .expect("switch the unified pool to precise mode");
+        assert!(
+            RouteConfigService::config_write_is_stale_for_home(
+                &fixture.paths,
+                &fixture.pool,
+                "http://127.0.0.1:43111",
+                "claude",
+                &fixture.home,
+                None,
+            )
+            .await
+        );
+
+        RouteConfigService::write_existing_config_for_home(
+            &fixture.paths,
+            &fixture.pool,
+            &fixture.runtime,
+            &fixture.home,
+            "http://127.0.0.1:43111",
+            "claude",
+            "sk-refresh",
+        )
+        .await
+        .expect("refresh existing Claude Code config");
+        let config: Value = serde_json::from_slice(
+            &tokio::fs::read(fixture.home.join(".claude/settings.json"))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            picker_model_ids(&config),
+            vec!["AnyRouter/coder", "Second/coder"]
+        );
+    }
+
+    #[tokio::test]
+    async fn claude_model_picker_preserves_manual_options_and_prunes_only_generated_rows() {
+        let fixture = ServiceFixture::new().await;
+        seed_named_pool_member(
+            &fixture.pool, "codex", "AnyRouter",
+            r#"{"model_mappings":[{"from":"coder","to":"provider-code"},{"from":"extra","to":"provider-extra"}]}"#,
+        ).await;
+        let path = fixture.home.join(".claude/settings.json");
+        tokio::fs::create_dir_all(path.parent().unwrap())
+            .await
+            .unwrap();
+        let manual = serde_json::json!([
+            {"model":"manual-model","label":"My model"},
+            {"model":"coder","label":"My coder label"},
+        ]);
+        tokio::fs::write(
+            &path,
+            serde_json::json!({
+                "modelPicker":{"replaceBuiltInOptions":false,"options":manual},
+                "permissions":{"allow":["Bash(ls)"]},
+            })
+            .to_string(),
+        )
+        .await
+        .unwrap();
+        let config = write_claude_config_with_pool(
+            &fixture.home,
+            &fixture.paths,
+            &fixture.pool,
+            &fixture.runtime,
+        )
+        .await;
+        assert_eq!(
+            picker_model_ids(&config),
+            vec!["manual-model", "coder", "extra"]
+        );
+        assert_eq!(
+            config["modelPicker"]["options"][1]["label"],
+            "My coder label"
+        );
+        sqlx::query("DELETE FROM route_pool_members")
+            .execute(&fixture.pool)
+            .await
+            .unwrap();
+        let config = write_claude_config_with_pool(
+            &fixture.home,
+            &fixture.paths,
+            &fixture.pool,
+            &fixture.runtime,
+        )
+        .await;
+        assert_eq!(config["modelPicker"]["options"], manual);
+        assert_eq!(config["modelPicker"]["replaceBuiltInOptions"], false);
+        assert_eq!(config["permissions"]["allow"][0], "Bash(ls)");
+    }
+    #[tokio::test]
+    async fn claude_model_picker_one_m_is_safe_for_every_routable_target() {
+        for second_mapping in [
+            r#"{"from":"claude-sonnet-alias","to":"small-sonnet","supports_1m":false}"#,
+            r#"{"from":"claude-model","to":"small-fallback","supports_1m":false}"#,
+        ] {
+            let fixture = ServiceFixture::new().await;
+            seed_named_pool_member(
+                &fixture.pool, "codex", "Large",
+                r#"{"model_mappings":[{"from":"claude-sonnet-alias","to":"large-sonnet","supports_1m":true}]}"#,
+            ).await;
+            seed_named_pool_member(
+                &fixture.pool,
+                "codex",
+                "Small",
+                &format!(r#"{{"model_mappings":[{second_mapping}]}}"#),
+            )
+            .await;
+            let config = write_claude_config_with_pool(
+                &fixture.home,
+                &fixture.paths,
+                &fixture.pool,
+                &fixture.runtime,
+            )
+            .await;
+            assert!(
+                !picker_model_ids(&config)
+                    .iter()
+                    .any(|id| id == "claude-sonnet-alias[1m]"),
+                "a mixed-support aggregate must not advertise 1M: {second_mapping}"
+            );
+            RoutePoolRepository::save_model_mode(&fixture.pool, "codex", PoolModelMode::Precise)
+                .await
+                .unwrap();
+            let config = write_claude_config_with_pool(
+                &fixture.home,
+                &fixture.paths,
+                &fixture.pool,
+                &fixture.runtime,
+            )
+            .await;
+            let ids = picker_model_ids(&config);
+            assert!(ids.iter().any(|id| id == "Large/claude-sonnet-alias[1m]"));
+            assert!(!ids.iter().any(|id| id == "Small/claude-sonnet-alias[1m]"));
+            assert!(!ids.iter().any(|id| id == "claude-sonnet-alias[1m]"));
+        }
+    }
+
+    #[tokio::test]
+    async fn claude_model_picker_one_m_ignores_accounts_that_cannot_route_the_alias() {
+        let fixture = ServiceFixture::new().await;
+        seed_named_pool_member(
+            &fixture.pool, "codex", "Large",
+            r#"{"model_mappings":[{"from":"claude-sonnet-alias","to":"large-sonnet","supports_1m":true}]}"#,
+        ).await;
+        seed_named_pool_member(
+            &fixture.pool,
+            "codex",
+            "Unrelated",
+            r#"{"model_mappings":[{"from":"coder[1m]","to":"small-coder","supports_1m":false}]}"#,
+        )
+        .await;
+        let config = write_claude_config_with_pool(
+            &fixture.home,
+            &fixture.paths,
+            &fixture.pool,
+            &fixture.runtime,
+        )
+        .await;
+        assert_eq!(
+            picker_model_ids(&config),
+            vec!["claude-sonnet-alias", "claude-sonnet-alias[1m]", "coder[1m]",]
+        );
+    }
     struct ServiceFixture {
         _temp: tempfile::TempDir,
         paths: AppPaths,
@@ -4350,6 +4627,7 @@ model_provider = "ai-switch"
 
     fn automatic_slot_plan() -> ClaudeEnvPlan {
         ClaudeEnvPlan {
+            model_picker_models: Vec::new(),
             subagent_model: Some(CLAUDE_SUBAGENT_MODEL_ALIAS.to_string()),
             auto_compact_window: None,
             fallback_model: None,

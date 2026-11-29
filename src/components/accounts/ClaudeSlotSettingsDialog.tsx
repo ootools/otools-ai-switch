@@ -14,8 +14,8 @@ import {
 } from "../../lib/claude-roles";
 
 /**
- * Claude Code cannot discover models from the pool: its `/model` menu is four
- * fixed env slots plus a subagent and a fallback key.
+ * Claude Code receives the unified pool model list through `modelPicker`.
+ * This dialog only configures its default role env slots, subagent and fallback.
  *
  * - Aggregate mode: the bare aliases fan out across the pool. There is nothing
  *   to set here — the dialog only shows where each role currently lands.
@@ -359,7 +359,7 @@ export function ClaudeSlotSettingsDialog({
               设置 Claude Code 模型槽位映射
             </h2>
             <p className="mt-0.5 text-[11px] leading-5 text-stone-500">
-              Claude Code 只有固定的 /model 槽位，不能像其他 Agent 那样自由扩展模型清单。
+              写入配置时会自动把统一池的可用模型加入 /model 列表；下方仅设置默认角色槽位。扩展列表需要 Claude Code v2.1.242+。
             </p>
           </div>
           <button

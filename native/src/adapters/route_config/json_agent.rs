@@ -271,6 +271,14 @@ impl TargetAdapter for JsonAgentAdapter {
             }
         }
 
+        if self.writes_claude_model_env {
+            super::claude_model_picker::merge_model_picker(
+                root,
+                &input.claude_env.model_picker_models,
+                path,
+            )?;
+        }
+
         let rendered = if pretty {
             serde_json::to_vec_pretty(&config)
         } else {

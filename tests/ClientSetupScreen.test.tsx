@@ -704,6 +704,8 @@ describe("ClientSetupScreen", () => {
       name: "设置 Claude Code 模型槽位映射",
     });
     expect(dialog).toHaveTextContent("路由模式");
+    expect(dialog).toHaveTextContent("自动把统一池的可用模型加入 /model 列表");
+    expect(dialog).not.toHaveTextContent("不能像其他 Agent 那样自由扩展模型清单");
     // Precise mode gives every slot its own account picker, pre-seeded from the
     // account that already declares that role.
     expect(screen.getByTestId("claude-slot-editor")).toBeInTheDocument();

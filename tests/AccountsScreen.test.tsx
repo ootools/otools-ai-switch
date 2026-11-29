@@ -4367,7 +4367,7 @@ describe("AccountsScreen", () => {
     expect(screen.getByLabelText("显示名称 6")).toBeDisabled();
     expect(screen.getByLabelText("显示名称 5")).toHaveAttribute(
       "placeholder",
-      "不显示在 /model 菜单",
+      "设置子代理默认模型",
     );
     expect(screen.getByLabelText("请求模型 5")).toHaveValue("claude-subagent");
     expect(screen.getByLabelText("请求模型 6")).toHaveValue("claude-model");

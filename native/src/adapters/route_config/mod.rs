@@ -1,3 +1,4 @@
+mod claude_model_picker;
 mod client_home;
 mod codex;
 mod deepseek_harness;
@@ -90,7 +91,8 @@ pub struct RouteConfigInput {
     /// managed key.
     pub claude_env: ClaudeEnvPlan,
     /// Models the pool advertises, for clients that cannot discover models on
-    /// their own. Empty for clients that can — the four native CLIs ignore it.
+    /// their own. Native Claude Code uses `claude_env.model_picker_models` instead,
+    /// because its request aliases differ from third-party clients' upstream IDs.
     pub client_models: Vec<ClientModel>,
     /// Codex only. When set, the provider entry keeps the client on its ChatGPT
     /// login (`requires_openai_auth`) instead of the local proxy key, so
@@ -132,6 +134,9 @@ pub struct ClientTargetDescriptor {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClaudeEnvPlan {
+    /// Native request IDs from the unified pool, including account prefixes in
+    /// precise mode. Separate from third-party clients' upstream-name catalogs.
+    pub model_picker_models: Vec<String>,
     pub subagent_model: Option<String>,
     /// Global long-conversation threshold written as `CLAUDE_CODE_AUTO_COMPACT_WINDOW`.
     pub auto_compact_window: Option<u32>,
@@ -614,6 +619,7 @@ api_key = "legacy-key"
                 fallback_model: None,
                 slots: Vec::new(),
                 client_config: None,
+                model_picker_models: Vec::new(),
             },
             ..input()
         };
@@ -749,6 +755,7 @@ api_key = "legacy-key"
                 fallback_model: None,
                 slots: Vec::new(),
                 client_config: None,
+                model_picker_models: vec!["route-alias".to_string()],
             },
             ..input()
         };
@@ -765,6 +772,7 @@ api_key = "legacy-key"
                 .unwrap();
             let json: serde_json::Value = serde_json::from_slice(&rendered).unwrap();
 
+            assert!(json.get("modelPicker").is_none(), "platform={platform:?}");
             assert!(
                 json["env"].get("CLAUDE_CODE_SUBAGENT_MODEL").is_none(),
                 "platform={platform:?}"
@@ -991,7 +999,44 @@ api_key = "legacy-key"
     }
 
     #[test]
-    fn claude_native_adapter_ignores_client_models() {
+    fn claude_model_picker_merges_after_explicit_global_client_config() {
+        let registry = TargetAdapterRegistry::new();
+        let adapter = registry
+            .by_client_and_platform("claude_code", PlatformId::Claude)
+            .unwrap();
+        let input = RouteConfigInput {
+            claude_env: ClaudeEnvPlan {
+                model_picker_models: vec!["route-alias".to_string()],
+                client_config: Some(
+                    serde_json::from_value(serde_json::json!({
+                        "modelPicker": {
+                            "replaceBuiltInOptions": true,
+                            "options": [{"model":"manual","label":"My manual option"}],
+                        },
+                    }))
+                    .unwrap(),
+                ),
+                ..ClaudeEnvPlan::default()
+            },
+            ..input()
+        };
+        let path = Path::new("settings.json");
+        let rendered = adapter.render(path, None, &input).unwrap();
+        let config: Value = serde_json::from_slice(&rendered).unwrap();
+        assert_eq!(config["modelPicker"]["replaceBuiltInOptions"], true);
+        assert_eq!(config["modelPicker"]["options"][0]["model"], "manual");
+        assert_eq!(config["modelPicker"]["options"][1]["model"], "route-alias");
+        assert_eq!(
+            config["modelPicker"]["options"].as_array().unwrap().len(),
+            2
+        );
+        let repeated: Value =
+            serde_json::from_slice(&adapter.render(path, Some(&rendered), &input).unwrap())
+                .unwrap();
+        assert_eq!(repeated, config);
+    }
+    #[test]
+    fn claude_native_adapter_ignores_third_party_upstream_model_ids() {
         let registry = TargetAdapterRegistry::new();
         let with_models = RouteConfigInput {
             client_models: vec![ClientModel {
