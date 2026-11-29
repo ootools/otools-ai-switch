@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { HelpCircle, X } from "lucide-react";
+import { ChevronDown, ChevronRight, HelpCircle, X } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { EndpointRow } from "../components/accounts/EndpointRow";
 import { ClaudeSlotSettingsDialog } from "../components/accounts/ClaudeSlotSettingsDialog";
@@ -376,6 +376,8 @@ export function ClientSetupScreen({
   const [deepSeekHarnessPathOverride, setDeepSeekHarnessPathOverride] = useState<string | null>(null);
   const [slotDialogOpen, setSlotDialogOpen] = useState(false);
   const [modelModeHelpOpen, setModelModeHelpOpen] = useState(false);
+  // The design shows Codex CLI expanded: it owns the one per-client setting.
+  const [expandedClients, setExpandedClients] = useState<string[]>(["codex"]);
   const [slotSettingsError, setSlotSettingsError] = useState<string | null>(null);
   const [writeError, setWriteError] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<ConfigWriteOutcome[]>([]);
@@ -535,6 +537,14 @@ export function ClientSetupScreen({
         ? base.filter((key) => key !== clientKey)
         : [...base, clientKey];
     });
+  };
+
+  const toggleClientDetails = (clientKey: string) => {
+    setExpandedClients((current) =>
+      current.includes(clientKey)
+        ? current.filter((key) => key !== clientKey)
+        : [...current, clientKey],
+    );
   };
 
   const setModelModeMutation = useMutation({
@@ -743,116 +753,155 @@ export function ClientSetupScreen({
   const renderClientCard = (client: UnifiedClient): ReactNode => {
     const checked = selected.includes(client.client_key);
     const direct = directClientKeys.includes(client.client_key);
+    const expanded = expandedClients.includes(client.client_key);
     const isClaudeCode =
       client.interface_format === "messages" &&
       (client.client_key === CLAUDE_CODE_CLIENT_KEY || client.client_key === "claude");
+    const statusLabel = fileStatusLabels[client.file_status] ?? client.file_status;
+    const statusTone = fileStatusTones[client.file_status] ?? "bg-stone-100 text-stone-600";
+    const formatLabel = interfaceFormatLabels[client.interface_format];
+    const formatHint = interfaceFormatHints[client.interface_format];
     return (
       <li
-        className={`flex items-center gap-3 px-3.5 py-2.5 motion-control ${
-          checked ? "bg-stone-50" : "bg-white hover:bg-stone-50/60"
+        className={`border-b border-stone-100 last:border-b-0 motion-control ${
+          checked ? "bg-white" : "bg-white hover:bg-stone-50/50"
         }`}
         data-testid={`client-card-${client.client_key}`}
         key={client.client_key}
       >
-        <input
-          aria-label={`写入 ${client.display_name}`}
-          checked={checked}
-          className="h-4 w-4 shrink-0 accent-stone-900"
-          disabled={Boolean(capabilityDisabledReason) || writing}
-          onChange={() => toggle(client.client_key)}
-          type="checkbox"
-        />
-        <ClientIcon className="h-8 w-8 shrink-0" clientKey={client.client_key} />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="flex items-center gap-1 text-[13px] font-semibold text-stone-950">
-              {client.display_name}
+        <div className="flex items-center gap-3 px-4 py-3">
+          <input
+            aria-label={`写入 ${client.display_name}`}
+            checked={checked}
+            className="h-4 w-4 shrink-0 accent-stone-900"
+            disabled={Boolean(capabilityDisabledReason) || writing}
+            onChange={() => toggle(client.client_key)}
+            type="checkbox"
+          />
+          <ClientIcon className="h-9 w-9 shrink-0" clientKey={client.client_key} />
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-[13px] font-semibold text-stone-900">
+                {client.display_name}
+              </span>
               {client.client_key === "codex" ? (
                 <span
                   aria-label="Codex CLI、ChatGPT 桌面版、VS Code 扩展、Codeg 等都会读取这个官方路径的配置，通常只需配置这一个。"
-                  className="inline-flex"
+                  className="inline-flex shrink-0"
                   title="Codex CLI、ChatGPT 桌面版、VS Code 扩展、Codeg 等都会读取这个官方路径的配置，通常只需配置这一个。"
                 >
                   <HelpCircle aria-hidden="true" className="h-3.5 w-3.5 text-stone-400" />
                 </span>
               ) : null}
-            </span>
-            <span
-              aria-label={`接口格式 ${interfaceFormatLabels[client.interface_format]}`}
-              className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800"
-              title={interfaceFormatHints[client.interface_format]}
-            >
-              {interfaceFormatLabels[client.interface_format]}
-            </span>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                fileStatusTones[client.file_status] ?? "bg-stone-100 text-stone-600"
-              }`}
-            >
-              {fileStatusLabels[client.file_status] ?? client.file_status}
-            </span>
-            {client.native ? (
-              <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
-                内置
+              {client.native ? (
+                <span className="shrink-0 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-medium text-stone-500">
+                  内置
+                </span>
+              ) : null}
+            </div>
+            <div className="mt-1 min-w-0">
+              <span
+                className="block truncate font-mono text-[11px] text-stone-400"
+                title={client.config_path ?? undefined}
+              >
+                {client.config_path || "未找到配置文件"}
               </span>
-            ) : null}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <span
+              aria-label={`接口格式 ${formatLabel}`}
+              className="hidden text-[11px] text-stone-400 sm:inline"
+              title={formatHint}
+            >
+              {formatLabel}
+            </span>
+            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusTone}`}>
+              {statusLabel}
+            </span>
             {direct ? (
-              <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-800">
+              <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-800">
                 直连中
               </span>
             ) : null}
-          </div>
-          {client.config_path ? (
-            <div
-              className="mt-0.5 truncate font-mono text-[11px] text-stone-400"
-              title={client.config_path}
-            >
-              {client.config_path}
-            </div>
-          ) : null}
-          {client.client_key === "codex" ? (
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <label
-                className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-stone-700"
-                title="写入配置时让 Codex 继续使用自己的 ChatGPT 登录，保留联网搜索等仅登录可用的功能；需要 Codex 已登录。"
+            {isClaudeCode ? (
+              <button
+                aria-label="设置 Claude Code 槽位映射"
+                className="rounded-md border border-stone-200 bg-white px-2.5 py-1.5 text-[12px] font-semibold text-stone-700 motion-control hover:bg-stone-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                onClick={() => {
+                  setSlotSettingsError(null);
+                  setSlotDialogOpen(true);
+                }}
+                type="button"
               >
-                <input
-                  aria-label="保持 Codex 登录态"
-                  checked={codexKeepLoginState}
-                  className="h-3.5 w-3.5 shrink-0 accent-stone-900"
-                  disabled={!settingsQuery.data || writing || saveCodexLoginMutation.isPending}
-                  onChange={(event) => saveCodexLoginMutation.mutate(event.target.checked)}
-                  type="checkbox"
-                />
-                保持 Codex 登录态
-                <span className="font-normal text-stone-400">（保留联网搜索，默认关闭）</span>
-              </label>
-              {codexLoginWarning ? (
-                <p
-                  className="w-full rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px] leading-4 text-amber-900"
-                  role="status"
-                >
-                  {codexLoginWarning}
+                设置
+              </button>
+            ) : null}
+            <button
+              aria-expanded={expanded}
+              aria-label={`${expanded ? "收起" : "展开"} ${client.display_name} 详情`}
+              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-stone-400 motion-control hover:bg-stone-100 hover:text-stone-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+              onClick={() => toggleClientDetails(client.client_key)}
+              type="button"
+            >
+              {expanded ? (
+                <ChevronDown aria-hidden="true" className="h-4 w-4" />
+              ) : (
+                <ChevronRight aria-hidden="true" className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+        </div>
+        {expanded ? (
+          <div className="relative border-t border-stone-100 bg-stone-50/80">
+            <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px] bg-emerald-600" />
+            <div className="py-3 pl-5 pr-4">
+              <p className="text-[11px] leading-5 text-stone-500">
+                <span className="font-semibold text-stone-700">接口格式：</span>
+                {formatLabel} · {formatHint}
+              </p>
+              {client.error_code ? (
+                <p className="mt-1 font-mono text-[11px] text-red-700">{client.error_code}</p>
+              ) : null}
+              {client.client_key === "codex" ? (
+                <div className="mt-2.5 border-t border-stone-200 pt-2.5">
+                  <label
+                    className="inline-flex cursor-pointer items-center gap-2 text-[12px] font-semibold text-stone-700"
+                    title="写入配置时让 Codex 继续使用自己的 ChatGPT 登录，保留联网搜索等仅登录可用的功能；需要 Codex 已登录。"
+                  >
+                    <input
+                      aria-label="保持 Codex 登录态"
+                      checked={codexKeepLoginState}
+                      className="h-3.5 w-3.5 shrink-0 accent-stone-900"
+                      disabled={!settingsQuery.data || writing || saveCodexLoginMutation.isPending}
+                      onChange={(event) => saveCodexLoginMutation.mutate(event.target.checked)}
+                      type="checkbox"
+                    />
+                    保持 Codex 登录态
+                    <span className="font-normal text-stone-400">（保留联网搜索，默认关闭）</span>
+                  </label>
+                  {codexLoginWarning ? (
+                    <p
+                      className="mt-2 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px] leading-4 text-amber-900"
+                      role="status"
+                    >
+                      {codexLoginWarning}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+              {isClaudeCode ? (
+                <p className="mt-2 text-[11px] leading-5 text-stone-500">
+                  使用 Anthropic Messages 协议；模型槽位映射可单独设置。
+                </p>
+              ) : null}
+              {direct ? (
+                <p className="mt-2 text-[11px] leading-5 text-violet-700">
+                  当前为直连模式，写入后将切回算力池。
                 </p>
               ) : null}
             </div>
-          ) : null}
-          {client.error_code ? (
-            <div className="mt-0.5 font-mono text-[11px] text-red-700">{client.error_code}</div>
-          ) : null}
-        </div>
-        {isClaudeCode ? (
-          <button
-            aria-label="设置 Claude Code 槽位映射"
-            className="shrink-0 rounded-md border border-stone-200 bg-white px-2.5 py-1.5 text-[12px] font-semibold text-stone-700 motion-control hover:bg-stone-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-            onClick={() => {
-              setSlotSettingsError(null);
-              setSlotDialogOpen(true);
-            }}
-            type="button"
-          >
-            设置
-          </button>
+          </div>
         ) : null}
       </li>
     );
@@ -865,7 +914,7 @@ export function ClientSetupScreen({
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
           data-testid="client-setup-scroll-region"
         >
-          <div className="mx-auto w-full max-w-5xl px-5 py-5 sm:px-6">
+          <div className="mx-auto w-full max-w-5xl px-8 py-5 sm:px-10">
             {configWriteStale ? (
               <p
                 className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-[12px] font-semibold text-amber-900"
@@ -876,7 +925,7 @@ export function ClientSetupScreen({
               </p>
             ) : null}
 
-            <header className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 bg-white px-1 py-4 sm:gap-6">
+            <header className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 bg-white px-1 py-4 sm:gap-6 sm:px-2">
               <div className="min-w-0 flex-1">
                 <h1 className="text-lg font-bold tracking-tight text-stone-900">接入目标</h1>
                 <p className="mt-1 text-[12px] text-stone-400">接口格式决定写入适配器与 API Key</p>
@@ -1050,7 +1099,7 @@ export function ClientSetupScreen({
         <footer className="shrink-0 border-t border-stone-200 bg-stone-100">
           <div
             aria-label="配置写入操作"
-            className="mx-auto flex w-full max-w-5xl shrink-0 items-center justify-between gap-3 px-5 py-3 sm:px-6"
+            className="mx-auto flex w-full max-w-5xl shrink-0 items-center justify-between gap-3 px-8 py-3 sm:px-10"
             role="group"
           >
             <div className="flex min-w-0 items-center gap-2">

@@ -291,9 +291,30 @@ describe("ClientSetupScreen", () => {
     expect(list?.tagName).toBe("UL");
     expect(list).not.toHaveClass("sm:grid-cols-2");
     expect(list).toHaveClass("divide-y");
-    expect(codex).toHaveClass("flex", "items-center");
+    expect(codex).toHaveClass("border-b");
+    expect(within(codex).getByRole("checkbox", { name: "写入 Codex CLI" })).toBeInTheDocument();
     expect(codex.compareDocumentPosition(zcode) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(zcode.compareDocumentPosition(claude) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("expands Codex details by default and toggles each client's details independently", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    const codex = await screen.findByTestId("client-card-codex");
+    const zcode = screen.getByTestId("client-card-zcode");
+    expect(within(codex).getByRole("checkbox", { name: "保持 Codex 登录态" })).toBeInTheDocument();
+    expect(within(zcode).queryByRole("checkbox", { name: "保持 Codex 登录态" })).not.toBeInTheDocument();
+
+    await user.click(within(zcode).getByRole("button", { name: "展开 ZCode 详情" }));
+    expect(within(zcode).getByRole("button", { name: "收起 ZCode 详情" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(within(zcode).getByText(/OpenAI 兼容 Chat Completions/)).toBeInTheDocument();
+
+    await user.click(within(codex).getByRole("button", { name: "收起 Codex CLI 详情" }));
+    expect(within(codex).queryByRole("checkbox", { name: "保持 Codex 登录态" })).not.toBeInTheDocument();
   });
 
   it("checks only the primary CLI by default and leaves Claude Code opt-in", async () => {
