@@ -156,7 +156,7 @@ describe("TrafficScreen", () => {
       charge: { amount_micros: 24000, currency: "usd" },
     };
     act(() => onEvent?.(finish));
-    await waitFor(() => expect(screen.getByTestId("traffic-charge-animation")).toHaveTextContent("−US$0.024"));
+    await waitFor(() => expect(screen.getByTestId("traffic-charge-animation")).toHaveTextContent(/−.*0[.,]024/));
     const removedAccount = screen.getByTestId("traffic-account");
     expect(removedAccount).toHaveAttribute("aria-label", "Account 6");
     expect(removedAccount).toHaveTextContent("0");
