@@ -169,6 +169,7 @@ describe("TrafficScreen", () => {
   it("does not query an invalid interval and keeps a cancelled response out of the replay", async () => {
     mount();
     fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    fireEvent.change(screen.getByLabelText("End"), { target: { value: "2026-11-29T12:00" } });
     fireEvent.change(screen.getByLabelText("Start"), { target: { value: "2026-11-30T00:00" } });
     expect(screen.getByRole("button", { name: "Load history" })).toBeDisabled();
     expect(getTrafficReplayEvents).not.toHaveBeenCalled();

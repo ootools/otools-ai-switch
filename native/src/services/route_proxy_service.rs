@@ -1234,6 +1234,46 @@ fn prepare_attempt_wire(
     );
     apply_middleware_stage(pipeline, body, headers, "wire", &ctx)
 }
+fn upstream_model_from_wire_body(body: &[u8], headers: &HeaderMap) -> Option<String> {
+    // Optional metadata must not let encoded passthrough requests allocate
+    // without bound, even when the forwarding size limit is disabled.
+    upstream_model_from_wire_body_with_budget(
+        body,
+        headers,
+        DEFAULT_ROUTE_PROXY_REQUEST_BODY_LIMIT_MIB as usize * 1024 * 1024,
+    )
+}
+fn upstream_model_from_wire_body_with_budget(
+    body: &[u8],
+    headers: &HeaderMap,
+    mut decode_budget: usize,
+) -> Option<String> {
+    use std::io::Read;
+
+    let mut encodings = Vec::new();
+    for value in headers.get_all("content-encoding") {
+        encodings.extend(value.to_str().ok()?.split(',').map(str::trim));
+    }
+    let mut decoded = std::borrow::Cow::Borrowed(body);
+    // Inspect the actual final request, not the pre-wire JSON: middleware can
+    // rewrite the model as well as encode the body. Undo encodings in reverse.
+    for encoding in encodings.into_iter().rev() {
+        if encoding.eq_ignore_ascii_case("br") {
+            let mut bytes = Vec::new();
+            brotli::Decompressor::new(decoded.as_ref(), 4096)
+                .take((decode_budget as u64).saturating_add(1))
+                .read_to_end(&mut bytes)
+                .ok()?;
+            // Include every intermediate layer in the same resource budget.
+            decode_budget = decode_budget.checked_sub(bytes.len())?;
+            decoded = std::borrow::Cow::Owned(bytes);
+        } else if !encoding.eq_ignore_ascii_case("identity") {
+            // Unknown or malformed encodings must not report a stale model.
+            return None;
+        }
+    }
+    requested_model_from_body(decoded.as_ref())
+}
 fn prepare_response_headers(
     pipeline: &crate::models::pipeline::PipelineConfig,
     status: u16,
@@ -1356,6 +1396,26 @@ async fn forward_request_in_generation(
         PlatformCapabilityService::require(platform_id, PlatformOperation::GenericApiRouting)
             .map_err(format_app_error)?;
 
+    let gemini_endpoint = crate::services::route_protocol_bridge::gemini_chat::gemini_model_endpoint(&path);
+    if gemini_endpoint.is_some() && method != Method::POST {
+        return Ok((
+            StatusCode::METHOD_NOT_ALLOWED,
+            [("content-type", "application/json"), ("allow", "POST")],
+            json!({"error":{"code":405,"message":"Gemini model operations require POST","status":"INVALID_ARGUMENT"}}).to_string(),
+        ).into_response());
+    }
+    if is_gemini_models_list_path(&path) {
+        if method != Method::GET {
+            return Ok((StatusCode::METHOD_NOT_ALLOWED, [("content-type", "application/json"), ("allow", "GET")], json!({"error":{"code":"route_proxy.method_not_allowed","message":"Method not allowed for models list","type":"route_proxy_error"}}).to_string()).into_response());
+        }
+        let candidates = load_request_candidates(state, &platform).await.map_err(|err| err.to_string())?;
+        let candidates = restrict_candidates(state, filter_candidates_for_rule(candidates, &routing_rule));
+        let credentials = partition_by_cooldown(candidates, &HashMap::new(), Utc::now());
+        let mode = RoutePoolRepository::model_mode(pool, &platform).await.map_err(|err| err.to_string())?;
+        let baseline = if platform.eq_ignore_ascii_case("codex") { Some(RoutePoolRepository::baseline_models(pool, &platform).await.map_err(|err| err.to_string())?) } else { None };
+        return Ok(json_gemini_models_list_response(&platform, &credentials, mode, baseline.as_deref()));
+    }
+
     // OpenAI-compatible model listing: aggregate/dedupe client-facing model ids
     // from every enabled pool credential mapping instead of forwarding upstream.
     if is_models_list_path(&path) {
@@ -1435,7 +1495,7 @@ async fn forward_request_in_generation(
             .get(axum::http::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .is_some_and(|value| value.contains("application/json"));
-    let (body_bytes, mask_records, model_labels): (
+    let (mut body_bytes, mask_records, model_labels): (
         axum::body::Bytes,
         Option<std::sync::Arc<crate::services::privacy_mask_service::MaskRecords>>,
         std::collections::HashMap<String, String>,
@@ -1514,6 +1574,16 @@ async fn forward_request_in_generation(
             .execute(pool)
             .await;
         }
+    }
+
+    if gemini_endpoint.as_ref().is_some_and(|(_, op)| *op == crate::services::route_protocol_bridge::gemini_chat::GeminiOperation::CountTokens) {
+        return Ok(json_gemini_count_tokens_response(&body_bytes));
+    }
+    if let Some((model, _)) = &gemini_endpoint {
+        let mut value: Value = serde_json::from_slice(&body_bytes).map_err(|e| format!("Gemini request JSON is invalid: {e}"))?;
+        let object = value.as_object_mut().ok_or("Gemini request must be a JSON object")?;
+        object.insert("model".to_string(), json!(model));
+        body_bytes = axum::body::Bytes::from(serde_json::to_vec(&value).map_err(|e| e.to_string())?);
     }
 
     // Anthropic's token-counting endpoint, answered locally. No bridge can
@@ -1976,7 +2046,7 @@ async fn forward_request_in_generation(
         );
         // Read the model from the final wire body: middleware may rewrite it
         // after the protocol bridge and mapping stages have run.
-        let upstream_model = requested_model_from_body(&outbound_body);
+        let upstream_model = upstream_model_from_wire_body(&outbound_body, &request_headers);
         let mut active_attempt = activity_request_id.as_deref().and_then(|request_id| {
             state.active_attempts.begin_in_generation_with_models(
                 generation,
@@ -5548,7 +5618,8 @@ impl StreamPump {
                 &mut request_headers,
                 resume_attempt,
             );
-            let resume_upstream_model = requested_model_from_body(&outbound_body);
+            let resume_upstream_model =
+                upstream_model_from_wire_body(&outbound_body, &request_headers);
             let active_attempt = self.guard.completion.as_ref().and_then(|completion| {
                 completion
                     .activity_request_id
@@ -8015,7 +8086,17 @@ fn build_api_upstream_request(
     // `config.headers`) fill gaps first — inbound values win, and the dialect
     // auth headers inserted below always stay authoritative.
     apply_config_headers(headers, config)?;
-    let merged_query = merge_query_parts(query, upstream_query.as_deref());
+    let gemini_inbound = crate::services::route_protocol_bridge::gemini_chat::gemini_model_endpoint(path).is_some();
+    let safe_query = query.map(|query| {
+        if gemini_inbound && (dialect != ApiDialect::Gemini || upstream_query.is_some()) {
+            // Cross-protocol egress has no Gemini alt semantics. Native streams
+            // get one canonical alt=sse from the bridge; native JSON keeps alt.
+            strip_gemini_alt_query(query)
+        } else {
+            query.to_string()
+        }
+    }).filter(|value| !value.is_empty());
+    let merged_query = merge_query_parts(safe_query.as_deref(), upstream_query.as_deref());
     let mut target_url = build_target_url(base_url, &upstream_path, merged_query.as_deref());
 
     match dialect {
@@ -9940,6 +10021,26 @@ mod image_path_tests {
     }
 }
 
+fn is_gemini_models_list_path(path: &str) -> bool {
+    matches!(path.trim().trim_end_matches('/'), "/v1beta/models" | "/v1alpha/models")
+}
+
+fn json_gemini_models_list_response(platform: &str, credentials: &[SelectedCredential], mode: PoolModelMode, baseline: Option<&[String]>) -> Response {
+    let payload = build_route_models_list_payload_with_baseline(platform, credentials, mode, baseline);
+    let models = payload.get("data").and_then(Value::as_array).into_iter().flatten().map(|entry| {
+        let id = entry.get("id").and_then(Value::as_str).unwrap_or_default();
+        json!({"name": if id.starts_with("models/") { id.to_string() } else { format!("models/{id}") }, "displayName": id, "supportedGenerationMethods": ["generateContent", "streamGenerateContent", "countTokens"]})
+    }).collect::<Vec<_>>();
+    (StatusCode::OK, [("content-type", "application/json")], json!({"models": models}).to_string()).into_response()
+}
+
+fn json_gemini_count_tokens_response(body: &[u8]) -> Response {
+    let value = serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
+    let estimate_body = json!({"systemInstruction": value.get("systemInstruction"), "contents": value.get("contents"), "tools": value.get("tools")});
+    let estimate = estimate_anthropic_input_tokens(&serde_json::to_vec(&estimate_body).unwrap_or_default());
+    (StatusCode::OK, [("content-type", "application/json"), ("x-ai-switch-token-estimate", "true")], json!({"totalTokens": estimate}).to_string()).into_response()
+}
+
 fn is_models_list_path(path: &str) -> bool {
     matches!(path.trim().trim_end_matches('/'), "/models" | "/v1/models")
 }
@@ -10202,7 +10303,7 @@ fn estimate_anthropic_input_tokens(body: &[u8]) -> i64 {
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
         return 0;
     };
-    let chars: i64 = ["system", "messages", "tools", "tool_choice"]
+    let chars: i64 = ["system", "messages", "tools", "tool_choice", "systemInstruction", "contents"]
         .iter()
         .filter_map(|key| value.get(*key))
         .map(text_len)
@@ -10539,6 +10640,10 @@ fn format_app_error(error: AppError) -> String {
 fn append_query_param(url: &str, key: &str, value: &str) -> String {
     let separator = if url.contains('?') { '&' } else { '?' };
     format!("{url}{separator}{key}={value}")
+}
+
+fn strip_gemini_alt_query(query: &str) -> String {
+    query.split('&').filter(|part| part.split_once('=').map(|(key, _)| !key.eq_ignore_ascii_case("alt")).unwrap_or(!part.eq_ignore_ascii_case("alt"))).collect::<Vec<_>>().join("&")
 }
 
 fn merge_query_parts(original: Option<&str>, bridge: Option<&str>) -> Option<String> {
@@ -12598,6 +12703,90 @@ mod tests {
             }
         });
         (format!("http://{address}/v1"), calls)
+    }
+
+    #[test]
+    fn wire_upstream_model_reads_brotli_encoded_final_json() {
+        let body = br#"{"model":"wire-rewritten-model","messages":[]}"#;
+        let compressed = crate::services::brotli_codec::compress(body).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", HeaderValue::from_static("br"));
+        assert_eq!(
+            upstream_model_from_wire_body(&compressed, &headers).as_deref(),
+            Some("wire-rewritten-model")
+        );
+
+        // Decode stacked encodings in reverse order, including multiple fields.
+        let twice_compressed = crate::services::brotli_codec::compress(&compressed).unwrap();
+        headers.insert("content-encoding", HeaderValue::from_static("identity, BR"));
+        headers.append("content-encoding", HeaderValue::from_static("br, identity"));
+        assert_eq!(
+            upstream_model_from_wire_body(&twice_compressed, &headers).as_deref(),
+            Some("wire-rewritten-model")
+        );
+    }
+
+    #[test]
+    fn wire_upstream_model_preserves_plain_final_json_and_rejects_invalid_encoding() {
+        let body = br#"{"model":"wire-rewritten-model","messages":[]}"#;
+        let mut headers = HeaderMap::new();
+        assert_eq!(
+            upstream_model_from_wire_body(body, &headers).as_deref(),
+            Some("wire-rewritten-model")
+        );
+        headers.insert("content-encoding", HeaderValue::from_static("identity"));
+        assert_eq!(
+            upstream_model_from_wire_body(body, &headers).as_deref(),
+            Some("wire-rewritten-model")
+        );
+        for encoding in ["br", "gzip", "", "br,"] {
+            headers.insert("content-encoding", HeaderValue::from_str(encoding).unwrap());
+            assert_eq!(upstream_model_from_wire_body(body, &headers), None);
+        }
+        headers.insert(
+            "content-encoding",
+            HeaderValue::from_bytes(b"\xff").unwrap(),
+        );
+        assert_eq!(upstream_model_from_wire_body(body, &headers), None);
+    }
+
+    #[test]
+    fn wire_upstream_model_bounds_total_decoded_bytes_without_changing_wire_body() {
+        let body = serde_json::to_vec(&json!({
+            "model": "wire-budget-model",
+            "messages": [{"role": "user", "content": "x".repeat(4096)}]
+        }))
+        .unwrap();
+        let compressed = crate::services::brotli_codec::compress(&body).unwrap();
+        let original_wire = compressed.clone();
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", HeaderValue::from_static("br"));
+        assert_eq!(
+            upstream_model_from_wire_body_with_budget(&compressed, &headers, body.len() - 1),
+            None
+        );
+        assert_eq!(
+            upstream_model_from_wire_body_with_budget(&compressed, &headers, body.len()).as_deref(),
+            Some("wire-budget-model")
+        );
+        assert_eq!(
+            upstream_model_from_wire_body_with_budget(&compressed, &headers, 0),
+            None
+        );
+        assert_eq!(compressed, original_wire);
+
+        let twice_compressed = crate::services::brotli_codec::compress(&compressed).unwrap();
+        headers.insert("content-encoding", HeaderValue::from_static("br, br"));
+        let total_decoded = compressed.len() + body.len();
+        assert_eq!(
+            upstream_model_from_wire_body_with_budget(&twice_compressed, &headers, total_decoded - 1),
+            None
+        );
+        assert_eq!(
+            upstream_model_from_wire_body_with_budget(&twice_compressed, &headers, total_decoded)
+                .as_deref(),
+            Some("wire-budget-model")
+        );
     }
 
     #[tokio::test]
@@ -25380,3 +25569,7 @@ data: [DONE]\n\n";
         );
     }
 }
+
+#[cfg(test)]
+#[path = "route_proxy_service/gemini_tests.rs"]
+mod gemini_tests;

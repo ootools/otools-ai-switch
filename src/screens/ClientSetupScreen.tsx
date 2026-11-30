@@ -13,6 +13,7 @@ import {
   getSettings,
   listConfigWriteClients,
   listRouteCredentials,
+  listRouteProxyModels,
   restoreNativeConfig,
   rollbackConfigSnapshot,
   routeConfigWriteIsStale,
@@ -32,10 +33,11 @@ import {
   ClientIcon,
   DEFAULT_AGENT_PLATFORM,
   MESSAGES_AGENT_PLATFORM,
+  clientSetupPlatforms,
   defaultAgentInterfaceFormat,
+  interfaceFormatForClient,
   interfaceFormatHints,
   interfaceFormatLabels,
-  platformForInterfaceFormat,
   type AgentInterfaceFormat,
 } from "../lib/clientSetup";
 import { poolImageModels as poolImageModelsOf } from "../lib/imageCapability";
@@ -155,11 +157,8 @@ type UnifiedClient = ConfigWriteClientStatus & {
 
 type WriteGroup = { platform: string; clientKeys: string[] };
 
-/**
- * One page, but two protocol families under the hood: Codex / Chat clients are
- * written by the `codex` adapters, Anthropic Messages clients by the `claude`
- * adapters. Each family has its own adapters, config path shape and access key.
- * Splitting here keeps the backend wire contracts untouched.
+/** Group writes by each discovered client's real adapter platform. Interface
+ * format is display-only and cannot distinguish clients that share a protocol.
  */
 function groupsForClients(clients: UnifiedClient[], keys: string[] | null): WriteGroup[] {
   const byKey = new Map(clients.map((client) => [client.client_key, client]));
@@ -168,7 +167,7 @@ function groupsForClients(clients: UnifiedClient[], keys: string[] | null): Writ
   for (const key of chosen) {
     const client = byKey.get(key);
     if (!client) continue;
-    const platform = platformForInterfaceFormat(client.interface_format);
+    const platform = client.platform;
     groups.set(platform, [...(groups.get(platform) ?? []), key]);
   }
   return [...groups].map(([platform, clientKeys]) => ({ platform, clientKeys }));
@@ -381,6 +380,7 @@ export function ClientSetupScreen({
   const [slotSettingsError, setSlotSettingsError] = useState<string | null>(null);
   const [writeError, setWriteError] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<ConfigWriteOutcome[]>([]);
+  const [cursorModel, setCursorModel] = useState("");
 
   // 深链：外部入口指定客户端时，只应用一次，之后由用户自由切换。
   useEffect(() => {
@@ -401,14 +401,15 @@ export function ClientSetupScreen({
   const capabilityDisabledReason = configWriteEnabled ? null : configWriteReason;
 
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
-  /** The old Codex client list plus Claude Code; every other agent appears once. */
+  /** Discover every supported adapter platform, then merge into one client list. */
   const clientsQuery = useQuery<UnifiedClient[]>({
     queryKey: ["config-write-clients-unified"],
     queryFn: async () => {
-      const [codex, claude] = await Promise.all([
-        listConfigWriteClients(DEFAULT_AGENT_PLATFORM),
-        listConfigWriteClients(MESSAGES_AGENT_PLATFORM),
-      ]);
+      const platformClients = await Promise.all(
+        clientSetupPlatforms.map((platform) => listConfigWriteClients(platform)),
+      );
+      const codex = platformClients[clientSetupPlatforms.indexOf("codex")] ?? [];
+      const claude = platformClients[clientSetupPlatforms.indexOf("claude")] ?? [];
       const claudeCode =
         claude.find((client) => client.client_key === CLAUDE_CODE_CLIENT_KEY) ??
         claude.find((client) => client.client_key === "claude") ??
@@ -417,9 +418,17 @@ export function ClientSetupScreen({
       if (claudeCode && !merged.some((client) => client.client_key === claudeCode.client_key)) {
         merged.push(claudeCode);
       }
+      for (const platform of clientSetupPlatforms.filter((value) => value !== "codex" && value !== "claude")) {
+        const clientsForPlatform = platformClients[clientSetupPlatforms.indexOf(platform)] ?? [];
+        for (const client of clientsForPlatform) {
+          if (!merged.some((existing) => existing.client_key === client.client_key)) {
+            merged.push(client);
+          }
+        }
+      }
       return merged.map((client) => ({
         ...client,
-        interface_format: defaultAgentInterfaceFormat(client.client_key),
+        interface_format: interfaceFormatForClient(client.client_key, client.platform),
       }));
     },
   });
@@ -430,7 +439,7 @@ export function ClientSetupScreen({
   });
   const routeServiceReady =
     Boolean(routeProxyQuery.data?.route_access_enabled) && Boolean(routeProxyQuery.data?.running);
-  // 主接入 Key（Codex / Chat 协议族）。Messages 客户端的 Key 由写入流程自己铸。
+  // 主接入 Key（Codex / Chat 协议）。Gemini 与 Messages 客户端的 Key 由各自写入流程处理。
   const routeProxyKeyQuery = useQuery({
     queryKey: ["route-proxy-key", DEFAULT_AGENT_PLATFORM],
     queryFn: () => getRouteProxyKey(DEFAULT_AGENT_PLATFORM),
@@ -459,6 +468,11 @@ export function ClientSetupScreen({
     () => poolImageModelsOf(allCredentialsQuery.data ?? []),
     [allCredentialsQuery.data],
   );
+  const cursorModelsQuery = useQuery({
+    queryKey: ["route-proxy-models", DEFAULT_AGENT_PLATFORM],
+    queryFn: () => listRouteProxyModels(DEFAULT_AGENT_PLATFORM),
+  });
+  const cursorModels = cursorModelsQuery.data?.map((model) => model.id) ?? [];
   const claudeSlotPlanQuery = useQuery({
     queryKey: ["claude-slot-plan", routePoolQuery.data?.model_mode ?? "precise"],
     queryFn: getClaudeSlotPlan,
@@ -494,10 +508,9 @@ export function ClientSetupScreen({
     if (!raw) return null;
     try {
       const parsed = JSON.parse(raw) as Record<string, string[]>;
-      const keys = [
-        ...(Array.isArray(parsed[DEFAULT_AGENT_PLATFORM]) ? parsed[DEFAULT_AGENT_PLATFORM] : []),
-        ...(Array.isArray(parsed[MESSAGES_AGENT_PLATFORM]) ? parsed[MESSAGES_AGENT_PLATFORM] : []),
-      ];
+      const keys = clientSetupPlatforms.flatMap((platform) =>
+        Array.isArray(parsed[platform]) ? parsed[platform] : [],
+      );
       return keys.length ? [...new Set(keys)] : null;
     } catch {
       return null;
@@ -652,8 +665,9 @@ export function ClientSetupScreen({
           ...settings,
           config_write_clients_json: JSON.stringify({
             ...existing,
-            [DEFAULT_AGENT_PLATFORM]: byPlatform.get(DEFAULT_AGENT_PLATFORM) ?? [],
-            [MESSAGES_AGENT_PLATFORM]: byPlatform.get(MESSAGES_AGENT_PLATFORM) ?? [],
+            ...Object.fromEntries(
+              clientSetupPlatforms.map((platform) => [platform, byPlatform.get(platform) ?? []]),
+            ),
           }),
         });
         queryClient.setQueryData(["settings"], updated);
@@ -928,7 +942,7 @@ export function ClientSetupScreen({
             <header className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 bg-white px-4 py-4 sm:gap-6 sm:px-5">
               <div className="min-w-0 flex-1">
                 <h1 className="text-lg font-bold tracking-tight text-stone-900">接入目标</h1>
-                <p className="mt-1 text-[12px] text-stone-400">接口格式决定写入适配器与 API Key</p>
+                <p className="mt-1 text-[12px] text-stone-400">接口格式仅供参考；配置写入按客户端平台选择适配器与密钥</p>
               </div>
               <ModelModePicker
                 disabled={writing || setModelModeMutation.isPending}
@@ -1093,6 +1107,46 @@ export function ClientSetupScreen({
                 <p className="text-[11px] leading-5 text-stone-500">内置支持之外的 Agent 可手动填写这些参数；主 Key 覆盖 Codex / Chat 协议族。</p>
               </div>
             </details>
+
+            <section
+              aria-labelledby="cursor-manual-setup-title"
+              className="mt-3 rounded-xl border border-stone-200 bg-white px-4 py-3"
+            >
+              <div>
+                <h2 className="text-[12px] font-semibold text-stone-800" id="cursor-manual-setup-title">
+                  Cursor IDE（手动配置）
+                </h2>
+                <p className="mt-1 text-[11px] leading-5 text-stone-500">
+                  在 Cursor 的 Settings &gt; Models 中手动填写 OpenAI-compatible 参数。不会写入 Cursor 的本地设置，也不会把复制参数标记为已配置。
+                </p>
+              </div>
+              <div className="mt-3 grid gap-2.5">
+                <EndpointRow label="Cursor Base URL" value={httpEndpoint} />
+                {httpsEndpoint ? <EndpointRow label="Cursor HTTPS Base URL" value={httpsEndpoint} /> : null}
+                <EndpointRow
+                  label="Cursor API Key"
+                  secret
+                  value={routeServiceReady ? routeProxyKeyQuery.data ?? null : null}
+                />
+                <label className="grid gap-1 text-[11px] font-semibold text-stone-600" htmlFor="cursor-model-picker">
+                  Cursor 模型（手动选择）
+                  <select
+                    className="h-8 rounded-md border border-stone-200 bg-white px-2.5 font-mono text-[11px] font-normal text-stone-800 outline-none focus:border-blue-400"
+                    aria-label="Cursor 模型"
+                    id="cursor-model-picker"
+                    onChange={(event) => setCursorModel(event.target.value)}
+                    value={cursorModel || cursorModels[0] || ""}
+                  >
+                    {cursorModels.length ? cursorModels.map((model) => <option key={model} value={model}>{model}</option>) : (
+                      <option value="">网关暂未返回可选模型</option>
+                    )}
+                  </select>
+                </label>
+                <p className="text-[11px] leading-5 text-stone-500">
+                  远程 Cursor 或非本机运行环境无法访问 127.0.0.1；HTTPS 连接需要在客户端信任本地根证书。模型选择仅供手动填写，不会修改 Cursor 设置。
+                </p>
+              </div>
+            </section>
           </div>
         </div>
 

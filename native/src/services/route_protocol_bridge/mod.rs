@@ -7,6 +7,7 @@ mod claude_gemini;
 mod claude_responses;
 mod common;
 mod gemini_schema;
+pub mod gemini_chat;
 mod reasoning_bridge;
 mod responses_chat;
 mod responses_claude;
@@ -20,6 +21,7 @@ pub(crate) use responses_chat::force_reasoning_content_on_chat_body;
 
 use crate::models::platform::{ApiDialect, PlatformId};
 use std::collections::BTreeMap;
+use serde_json::Value;
 
 /// Every reasoning effort the bridges can act on, weakest first.
 ///
@@ -49,6 +51,9 @@ pub enum ProtocolBridgeKind {
     ChatToResponses,
     ChatToAnthropic,
     ChatToGemini,
+    GeminiToChat,
+    GeminiToResponses,
+    GeminiToAnthropic,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +92,31 @@ pub fn prepare_request(
     let normalized_path = common::normalize_path(path);
     let is_responses = common::is_create_path(&normalized_path, "responses");
     let is_messages = common::is_create_path(&normalized_path, "messages");
+
+    if let Some((model, operation)) = gemini_chat::gemini_model_endpoint(&normalized_path) {
+        use gemini_chat::GeminiOperation;
+        let is_stream = operation == GeminiOperation::StreamGenerate;
+        let routed_model = common::gemini_model_from_body(body).unwrap_or(model);
+        let upstream_path = gemini_chat::gemini_resource_path(&routed_model, operation);
+        let upstream_query = is_stream.then(|| "alt=sse".to_string());
+        if operation == GeminiOperation::CountTokens {
+            return Ok(PreparedBridgeRequest { kind: None, upstream_path, upstream_query: None, body: body.to_vec(), streaming: false, tool_namespaces: BTreeMap::new() });
+        }
+        if upstream_dialect == ApiDialect::Gemini {
+            let mut native_body: Value = serde_json::from_slice(body).map_err(|e| format!("Gemini request JSON is invalid: {e}"))?;
+            if let Some(object) = native_body.as_object_mut() { object.remove("model"); }
+            let native_body = serde_json::to_vec(&native_body).map_err(|e| e.to_string())?;
+            return Ok(PreparedBridgeRequest { kind: None, upstream_path, upstream_query, body: native_body, streaming: is_stream, tool_namespaces: BTreeMap::new() });
+        }
+        let converted = gemini_chat::gemini_request_to_chat(body, &routed_model, is_stream)?;
+        let (kind, upstream_path, upstream_query, converted) = match upstream_dialect {
+            ApiDialect::OpenAi => (ProtocolBridgeKind::GeminiToChat, "/chat/completions".to_string(), None, converted),
+            ApiDialect::OpenAiResponses => (ProtocolBridgeKind::GeminiToResponses, "/responses".to_string(), None, chat_responses::chat_request_to_responses(&converted)?),
+            ApiDialect::Anthropic => (ProtocolBridgeKind::GeminiToAnthropic, "/v1/messages".to_string(), None, chat_claude::chat_request_to_anthropic(&converted)?),
+            ApiDialect::Gemini => unreachable!(),
+        };
+        return Ok(PreparedBridgeRequest { kind: Some(kind), upstream_path, upstream_query, body: converted, streaming: is_stream, tool_namespaces: BTreeMap::new() });
+    }
 
     if matches!(
         normalized_path.as_str(),
@@ -329,6 +359,15 @@ pub fn transform_response_with_tool_namespaces(
         }
         ProtocolBridgeKind::ChatToGemini => {
             chat_gemini::gemini_response_to_chat(status, content_type, body)
+        }
+        ProtocolBridgeKind::GeminiToChat => gemini_chat::chat_response_to_gemini(status, content_type, body),
+        ProtocolBridgeKind::GeminiToResponses => {
+            let chat = chat_responses::responses_response_to_chat(status, content_type, body)?;
+            gemini_chat::chat_response_to_gemini(status, chat.content_type.as_deref(), &chat.body)
+        }
+        ProtocolBridgeKind::GeminiToAnthropic => {
+            let chat = chat_claude::anthropic_response_to_chat(status, content_type, body)?;
+            gemini_chat::chat_response_to_gemini(status, chat.content_type.as_deref(), &chat.body)
         }
     }
 }

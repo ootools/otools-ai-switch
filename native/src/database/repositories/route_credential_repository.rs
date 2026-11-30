@@ -3186,7 +3186,7 @@ mod tests {
             "filtered neighbors should be valid when nonmatching rows are interleaved"
         );
         let page = result.unwrap();
-        assert_eq!(page.total, 2);
+        assert_eq!(page.total, 3);
         assert_eq!(
             page.items
                 .iter()

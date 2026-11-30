@@ -24,6 +24,7 @@ vi.mock("../src/lib/api/client", () => ({
   getSettings: vi.fn(),
   listConfigWriteClients: vi.fn(),
   listPlatformCapabilities: vi.fn(),
+  listRouteProxyModels: vi.fn(),
   listRouteCredentials: vi.fn(),
   routeConfigWriteIsStale: vi.fn(),
   saveSettings: vi.fn(),
@@ -51,6 +52,7 @@ import {
   listConfigWriteClients,
   listPlatformCapabilities,
   listRouteCredentials,
+  listRouteProxyModels,
   routeConfigWriteIsStale,
   restoreNativeConfig,
   rollbackConfigSnapshot,
@@ -89,6 +91,62 @@ const codexClients: ConfigWriteClientStatus[] = [
     platform: "codex",
     config_path: "/home/u/.zcode/v2/config.json",
     file_status: "unmanaged",
+    error_code: null,
+  },
+];
+
+const geminiClients: ConfigWriteClientStatus[] = [
+  {
+    client_key: "gemini_cli",
+    display_name: "Gemini CLI",
+    native: true,
+    restart_required: false,
+    target_key: "gemini_cli",
+    platform: "gemini",
+    config_path: "/home/u/.gemini/settings.json",
+    file_status: "managed",
+    error_code: null,
+  },
+];
+
+const openCodeClients: ConfigWriteClientStatus[] = [
+  {
+    client_key: "opencode",
+    display_name: "OpenCode",
+    native: true,
+    restart_required: true,
+    target_key: "opencode",
+    platform: "opencode",
+    config_path: "/home/u/.config/opencode/opencode.json",
+    file_status: "missing",
+    error_code: null,
+  },
+];
+
+const openClawClients: ConfigWriteClientStatus[] = [
+  {
+    client_key: "openclaw",
+    display_name: "OpenClaw",
+    native: true,
+    restart_required: true,
+    target_key: "openclaw",
+    platform: "openclaw",
+    config_path: "/home/u/.openclaw/openclaw.json",
+    file_status: "missing",
+    error_code: null,
+  },
+];
+
+const hermesClients: ConfigWriteClientStatus[] = [
+  {
+    client_key: "hermes",
+    display_name: "Hermes Agent",
+    native: true,
+    restart_required: true,
+    target_key: "hermes",
+    platform: "hermes",
+    config_path: "/home/u/.hermes/config.yaml",
+    file_status: "missing",
     error_code: null,
   },
 ];
@@ -216,9 +274,15 @@ describe("ClientSetupScreen", () => {
       shared_listener: true,
     });
     vi.mocked(getRouteProxyKey).mockResolvedValue("sk-ai-switch-codex-key");
-    vi.mocked(listConfigWriteClients).mockImplementation(async (platform: string) =>
-      platform === "claude" ? claudeClients : codexClients,
-    );
+    vi.mocked(listConfigWriteClients).mockImplementation(async (platform: string) => {
+      if (platform === "claude") return claudeClients;
+      if (platform === "gemini") return geminiClients;
+      if (platform === "opencode") return openCodeClients;
+      if (platform === "openclaw") return openClawClients;
+      if (platform === "hermes") return hermesClients;
+      if (platform === "codex") return codexClients;
+      return [];
+    });
     vi.mocked(getSettings).mockResolvedValue(settingsFixture);
     vi.mocked(getCodexLoginState).mockResolvedValue({
       usable: true,
@@ -230,6 +294,7 @@ describe("ClientSetupScreen", () => {
     vi.mocked(getRoutePool).mockResolvedValue({ model_mode: "precise" } as RoutePoolState);
     vi.mocked(getClientDirectModes).mockResolvedValue([]);
     vi.mocked(listRouteCredentials).mockResolvedValue([]);
+    vi.mocked(listRouteProxyModels).mockResolvedValue([]);
     vi.mocked(routeConfigWriteIsStale).mockResolvedValue(false);
     vi.mocked(writeRouteProxyConfigs).mockResolvedValue([]);
     vi.mocked(rollbackConfigSnapshot).mockResolvedValue({} as never);
@@ -253,7 +318,7 @@ describe("ClientSetupScreen", () => {
     expect(scrollRegion).toHaveClass("min-h-0", "flex-1", "overflow-y-auto");
     expect(scrollRegion).toContainElement(client);
     expect(scrollRegion).not.toContainElement(actions);
-    expect(actions).toHaveTextContent("已勾选 1 / 3");
+    expect(actions).toHaveTextContent("已勾选 1 / 7");
     expect(actions).toHaveTextContent("其他客户端的配置文件不会被改动。");
     expect(actions).toHaveClass("shrink-0");
     expect(write.closest("form")).toBe(client.closest("form"));
@@ -277,10 +342,91 @@ describe("ClientSetupScreen", () => {
     expect(screen.getAllByText("已接管").length).toBeGreaterThan(0);
     expect(screen.getByText("未接管")).toBeInTheDocument();
     expect(screen.getByTitle("/home/u/.zcode/v2/config.json")).toBeInTheDocument();
+    expect(
+      screen.getByText("接口格式仅供参考；配置写入按客户端平台选择适配器与密钥"),
+    ).toBeInTheDocument();
     // Every card names the wire format the gateway writes for it.
     expect(screen.getByLabelText("接口格式 Responses")).toBeInTheDocument();
-    expect(screen.getByLabelText("接口格式 Chat")).toBeInTheDocument();
+    expect(screen.getAllByLabelText("接口格式 Chat").length).toBeGreaterThan(0);
     expect(screen.getByLabelText("接口格式 Messages")).toBeInTheDocument();
+  });
+
+  it("lists Gemini CLI and OpenCode from their actual descriptor platforms", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    expect(await screen.findByRole("checkbox", { name: "写入 Gemini CLI" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "写入 OpenCode" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "写入 OpenClaw" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "写入 Hermes Agent" })).toBeInTheDocument();
+    expect(screen.getByLabelText("接口格式 Gemini")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: "写入 Gemini CLI" }));
+    await user.click(screen.getByRole("checkbox", { name: "写入 OpenCode" }));
+    await user.click(screen.getByRole("checkbox", { name: "写入 OpenClaw" }));
+    await user.click(screen.getByRole("checkbox", { name: "写入 Hermes Agent" }));
+    await user.click(screen.getByRole("button", { name: /一键写入/ }));
+
+    await waitFor(() => {
+      expect(writeRouteProxyConfigs).toHaveBeenCalledWith(
+        "http://127.0.0.1:43111",
+        "gemini",
+        ["gemini_cli"],
+      );
+      expect(writeRouteProxyConfigs).toHaveBeenCalledWith(
+        "http://127.0.0.1:43111",
+        "opencode",
+        ["opencode"],
+      );
+      expect(writeRouteProxyConfigs).toHaveBeenCalledWith(
+        "http://127.0.0.1:43111",
+        "openclaw",
+        ["openclaw"],
+      );
+      expect(writeRouteProxyConfigs).toHaveBeenCalledWith(
+        "http://127.0.0.1:43111",
+        "hermes",
+        ["hermes"],
+      );
+      expect(saveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          config_write_clients_json: JSON.stringify({
+            codex: ["codex"],
+            claude: [],
+            gemini: ["gemini_cli"],
+            grok: [],
+            opencode: ["opencode"],
+            openclaw: ["openclaw"],
+            hermes: ["hermes"],
+          }),
+        }),
+      );
+    });
+  });
+
+  it("offers Cursor as a manual IDE setup without treating it as configured", async () => {
+    const user = userEvent.setup();
+    const writeText = stubClipboard();
+    vi.mocked(listRouteProxyModels).mockResolvedValue([
+      { id: "cursor-catalog-model" },
+    ] as never);
+    setup();
+
+    expect(await screen.findByText("Cursor IDE（手动配置）")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "写入 Cursor" })).not.toBeInTheDocument();
+    expect(screen.getByText(/不会写入 Cursor 的本地设置/)).toBeInTheDocument();
+    expect(screen.getByText(/远程 Cursor/)).toBeInTheDocument();
+    await screen.findByRole("option", { name: "cursor-catalog-model" });
+    expect(listRouteProxyModels).toHaveBeenCalledWith("codex");
+    expect(screen.getByRole("combobox", { name: "Cursor 模型" })).toHaveValue(
+      "cursor-catalog-model",
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Cursor API Key")).toHaveValue("sk-ai-switch-codex-key"),
+    );
+
+    await user.click(screen.getByRole("button", { name: "复制 Cursor Base URL" }));
+    expect(writeText).toHaveBeenLastCalledWith("http://127.0.0.1:43111/v1");
   });
 
   it("renders the agent list as one row per client", async () => {
@@ -1184,6 +1330,11 @@ describe("ClientSetupScreen", () => {
           config_write_clients_json: JSON.stringify({
             codex: ["codex", "zcode"],
             claude: [],
+            gemini: [],
+            grok: [],
+            opencode: [],
+            openclaw: [],
+            hermes: [],
           }),
         }),
       ),
@@ -1214,6 +1365,25 @@ describe("ClientSetupScreen", () => {
         expect.objectContaining({ claude_client_config_json: null }),
       ),
     );
+  });
+
+  it("restores stored selections from every supported client platform", async () => {
+    vi.mocked(getSettings).mockResolvedValue({
+      ...settingsFixture,
+      config_write_clients_json: JSON.stringify({
+        codex: ["codex"],
+        gemini: ["gemini_cli"],
+        opencode: ["opencode"],
+        openclaw: ["openclaw"],
+        hermes: ["hermes"],
+      }),
+    });
+    setup();
+
+    expect(await screen.findByRole("checkbox", { name: "写入 Gemini CLI" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "写入 OpenCode" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "写入 OpenClaw" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "写入 Hermes Agent" })).toBeChecked();
   });
 
   it("prefers the deep-link client over the stored selection", async () => {
