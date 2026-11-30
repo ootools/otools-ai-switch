@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { createPortal } from "react-dom";
+import { officialQuotaDisplay } from "../lib/officialQuota";
 import { AccountStatsPopover } from "../components/accounts/AccountStatsPopover";
 import { SupplierFilterSelect, supplierFilterClassName } from "../components/accounts/SupplierFilterSelect";
 import { SupplierFilterMenu, supplierFilterOptionClassName, supplierFilterSelectedClassName } from "../components/accounts/SupplierFilterMenu";
@@ -67,9 +68,9 @@ import {
   isImportableExternalItem,
   useExternalClientImportPreview,
 } from "../components/accounts/ExternalClientImportPanel";
-import { CodexOAuthDialog } from "../components/accounts/CodexOAuthDialog";
-import { SubscriptionLoginDialog } from "../components/accounts/SubscriptionLoginDialog";
-import { DirectModeDialog, hasAcceptedDirectModeNotice, rememberDirectModeNotice } from "../components/accounts/DirectModeDialog";
+import { OAuthImportPanel } from "../components/accounts/OAuthImportPanel";
+import { OAuthImportOwner } from "../lib/oauthImport";
+import { DirectModeDialog, rememberDirectModeNotice } from "../components/accounts/DirectModeDialog";
 import { AgentIcon } from "../components/brand/AgentIcon";
 import type { DirectModeStatus } from "../lib/api/types";
 import { declaresCapability } from "../lib/imageCapability";
@@ -181,7 +182,6 @@ import type {
   ExternalImportClient,
   FetchedRouteModel,
   InterfaceFormat,
-  ImportedCodexAccount,
   ModelMapping,
   PlatformId,
   QuotaRefreshOutcome,
@@ -276,7 +276,7 @@ import {
 const DEFAULT_MAX_CONCURRENCY = 5;
 
 type PlatformKey = PlatformId;
-type CreateMode = "api" | "official" | "external";
+type CreateMode = "api" | "oauth" | "official" | "external";
 type AccountView = "in_pool" | "out_of_pool" | "archived";
 type CreateTab = "basic" | "advanced" | "requestProcessing";
 type EditTab = "basic" | "advanced" | "proxy" | "requestProcessing" | "other";
@@ -1224,18 +1224,6 @@ function normalizeModelMappings(mappings: ModelMapping[], platform: PlatformKey)
   return { error: null, mappings: normalized };
 }
 
-function numberFromRecord(record: Record<string, unknown>, key: string): number | null {
-  const value = record[key];
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === "string" && value.trim()) {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
-}
-
 function officialSubscriptionType(credential: RouteCredential): string | null {
   if (credential.kind !== "official") {
     return null;
@@ -1252,38 +1240,13 @@ function officialSubscriptionType(credential: RouteCredential): string | null {
   return value || null;
 }
 
-function officialPrimaryRemain(credential: RouteCredential): number | null {
-  if (credential.kind !== "official") {
-    return null;
-  }
-  if (typeof credential.primary_remain === "number" && Number.isFinite(credential.primary_remain)) {
-    return credential.primary_remain;
-  }
-  if (typeof credential.quota_remaining === "number" && Number.isFinite(credential.quota_remaining)) {
-    return credential.quota_remaining;
-  }
-  const config = parseJsonObject(credential.config_json);
-  return numberFromRecord(config, "primary_remain") ?? numberFromRecord(config, "quota_remaining");
-}
-
-function officialWeeklyRemain(credential: RouteCredential): number | null {
-  if (credential.kind !== "official") {
-    return null;
-  }
-  if (typeof credential.weekly_remain === "number" && Number.isFinite(credential.weekly_remain)) {
-    return credential.weekly_remain;
-  }
-  const config = parseJsonObject(credential.config_json);
-  return numberFromRecord(config, "weekly_remain");
-}
-
 function officialCredits(credential: RouteCredential): {
   hasCredits: boolean | null;
   unlimited: boolean | null;
   balance: string | null;
   resetCardCount: number | null;
 } | null {
-  if (credential.kind !== "official") {
+  if (credential.kind !== "official" || credential.provider !== "openai") {
     return null;
   }
   const config = parseJsonObject(credential.config_json);
@@ -1310,28 +1273,6 @@ function officialCredits(credential: RouteCredential): {
   return { hasCredits, unlimited, balance, resetCardCount };
 }
 
-function officialLatestResetLabel(credential: RouteCredential): string | null {
-  if (credential.kind !== "official") {
-    return null;
-  }
-  const config = parseJsonObject(credential.config_json);
-  const candidates = [
-    typeof credential.reset_primary === "string" ? credential.reset_primary : null,
-    typeof credential.reset_weekly === "string" ? credential.reset_weekly : null,
-    typeof credential.quota_updated_at === "string" ? credential.quota_updated_at : null,
-    stringFromRecord(config, "reset_primary") || null,
-    stringFromRecord(config, "reset_weekly") || null,
-    stringFromRecord(config, "quota_updated_at") || null,
-  ]
-    .map((value) => (value ? value.trim() : ""))
-    .filter(Boolean);
-  if (candidates.length === 0) {
-    return null;
-  }
-  // RFC3339 strings compare lexicographically for latest time.
-  const latest = candidates.reduce((best, current) => (current > best ? current : best));
-  return latest;
-}
 
 function parseJsonObject(value: string) {
   try {
@@ -3738,9 +3679,10 @@ export function AccountsScreen({
   const [apiProvider, setApiProvider] = useState<ApiAccountProvider | null>(null);
   const [editApiProvider, setEditApiProvider] = useState("custom");
   const [officialBatchName, setOfficialBatchName] = useState("");
-  const [codexOAuthOpen, setCodexOAuthOpen] = useState(false);
-  const [subscriptionLoginOpen, setSubscriptionLoginOpen] = useState(false);
-  const [codexOAuthError, setCodexOAuthError] = useState<string | null>(null);
+  const [oauthText, setOAuthText] = useState("[]");
+  const [oauthImportOwner] = useState(() => new OAuthImportOwner());
+  const [oauthBatchName, setOAuthBatchName] = useState("");
+  const [oauthBusy, setOAuthBusy] = useState(false);
   const [officialFilePaths, setOfficialFilePaths] = useState<string[]>([]);
   const [filePickerError, setFilePickerError] = useState<string | null>(null);
   const [externalClient, setExternalClient] = useState<ExternalImportClient>("cc-switch");
@@ -3976,7 +3918,7 @@ export function AccountsScreen({
   }, []);
 
   useEffect(() => {
-    if (capabilitiesQuery.isSuccess && !officialImportEnabled && createMode === "official") {
+    if (capabilitiesQuery.isSuccess && !officialImportEnabled && (createMode === "official" || createMode === "oauth")) {
       setCreateMode("api");
     }
   }, [capabilitiesQuery.isSuccess, createMode, officialImportEnabled]);
@@ -4449,8 +4391,9 @@ export function AccountsScreen({
     setOfficialText("");
     setApiProvider(null);
     setOfficialBatchName("");
-    setCodexOAuthOpen(false);
-    setCodexOAuthError(null);
+    setOAuthText("[]");
+    setOAuthBatchName("");
+    setOAuthBusy(false);
     setOfficialFilePaths([]);
     setFilePickerError(null);
     setApiName("");
@@ -4950,13 +4893,6 @@ export function AccountsScreen({
     await invalidateAccountData();
   }
 
-  async function handleCodexOAuthImported(account: ImportedCodexAccount) {
-    setCodexOAuthOpen(false);
-    setCreateOpen(false);
-    if (resetFormAfterCreate) resetCreateForm();
-    await finishCreatedAccounts([account.id]);
-  }
-
   const createMutation = useMutation({
     mutationFn: async () => {
       if (createMode === "external") {
@@ -4973,14 +4909,21 @@ export function AccountsScreen({
         return { imported: outcome.imported, failed: [], external: outcome };
       }
 
+      if (createMode === "oauth") {
+        if (!officialImportEnabled) throw new Error(officialImportReason);
+        if (oauthBusy) throw new Error("请先完成授权并追加凭证，再统一保存。");
+        try {
+          const entries: unknown = JSON.parse(oauthText);
+          if (!Array.isArray(entries) || entries.length === 0 || entries.some(item => !item || typeof item !== "object" || Array.isArray(item))) throw new Error();
+        } catch { throw new Error("OAuth 凭证列表必须是非空 JSON 对象数组。"); }
+        return importOfficialRouteCredentialsFromText({ text:oauthText, batch_name:oauthBatchName.trim() || null });
+      }
+
       if (createMode === "official") {
         if (!officialImportEnabled) {
           throw new Error(officialImportReason);
         }
-        const batchName = officialBatchName.trim();
-        if (!batchName) {
-          throw new Error("批量名称不能为空");
-        }
+        const batchName = officialBatchName.trim() || null;
         if (officialFilePaths.length > 0) {
           return importOfficialRouteCredentialsFromFiles({
             file_paths: officialFilePaths,
@@ -5322,18 +5265,20 @@ export function AccountsScreen({
         mergeCredentialsIntoCache(credentials);
       }
       await invalidateAccountData();
-      const updated = outcomes.filter((item) => item.updated).length;
+      const updated = outcomes.filter((item) => item.updated && item.source !== "none" && item.source !== "error").length;
       const failed = outcomes.filter((item) => item.source === 'error').length;
       const codexSource = outcomes.find(
         (item) => item.updated && item.source === "codex.default_wham_usage",
       )?.source;
-      if (codexSource) {
+      if (codexSource && outcomes.length === 1) {
         setQuotaRefreshMessage(`已更新额度（${codexSource}）`);
         return;
       }
       const parts = [`官方账号 ${outcomes.length} 个`];
       if (updated) parts.push(`更新 ${updated}`);
       if (failed) parts.push(`失败 ${failed}`);
+      const unavailable = outcomes.filter((item) => item.source === "none").length;
+      if (unavailable) parts.push(`暂无额度数据 ${unavailable}`);
       setQuotaRefreshMessage(parts.join(" · "));
     },
     onError: (error) => {
@@ -7423,9 +7368,8 @@ export function AccountsScreen({
           {credentials.map((credential, credentialIndex) => {
                   const subscriptionType = officialSubscriptionType(credential);
                   const subscriptionTypeDisplay = formatSubscriptionType(subscriptionType);
-                  const primaryRemain = officialPrimaryRemain(credential);
-                  const weeklyRemain = officialWeeklyRemain(credential);
-                  const latestReset = officialLatestResetLabel(credential);
+                  const quotaDisplay = officialQuotaDisplay(credential);
+                  const resetWindows = quotaDisplay.windows.filter((window) => window.resetAt !== null);
                   const credits = officialCredits(credential);
                   const retryLabel = credentialRetryLabel(credential);
                   const cooldownState = credentialCooldownState(credential, cooldownNow);
@@ -7782,13 +7726,23 @@ export function AccountsScreen({
                       onEditConcurrency={() => openQuickEditConcurrency(credential)}
                     />
                   );
-                  const resetTimeTag = accountDisplayPreferences.showResetTime && latestReset ? (
-                    <span
-                      data-testid={`account-reset-time-${credential.id}`}
-                      title="最近重置时间"
-                    >
-                      重置 {latestReset}
-                    </span>
+                  const resetTimeTag = accountDisplayPreferences.showResetTime ? (
+                    <>
+                      {resetWindows.length > 0 && (
+                        <span data-testid={`account-reset-time-${credential.id}`} className="inline-flex flex-wrap gap-x-2" title="各额度窗口重置时间">
+                          {resetWindows.map((window) => (
+                            <span key={window.id}>
+                              {window.label === "5H额度" ? "5H" : window.label}重置 {window.resetAt}
+                            </span>
+                          ))}
+                        </span>
+                      )}
+                      {quotaDisplay.updatedAt && (
+                        <span data-testid={`account-quota-updated-${credential.id}`} title="额度最后刷新时间">
+                          额度刷新 {quotaDisplay.updatedAt}
+                        </span>
+                      )}
+                    </>
                   ) : null;
                   const creditsTags = credits ? (
                     <>
@@ -7914,22 +7868,21 @@ export function AccountsScreen({
                             订阅 {subscriptionTypeDisplay.label}
                           </span>
                         )}
-                        {primaryRemain != null && (
+                        {quotaDisplay.notice && (
+                          <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-500"
+                            data-testid={`account-quota-unavailable-${credential.id}`} title={quotaDisplay.notice.title}>
+                            {quotaDisplay.notice.label}
+                          </span>
+                        )}
+                        {quotaDisplay.windows.map((window) => window.remaining !== null && (
                           <span
+                            key={window.id}
                             className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-800"
-                            title="5小时额度剩余"
+                            title={`${window.label}剩余${window.unit === "percent" ? "（百分比）" : window.unit === "count" ? "（数量）" : ""}${window.resetAt ? `；重置时间 ${window.resetAt}` : ""}`}
                           >
-                            5H额度 {primaryRemain}
+                            {window.label} {window.remaining}{window.unit === "percent" ? "%" : ""}
                           </span>
-                        )}
-                        {weeklyRemain != null && (
-                          <span
-                            className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800"
-                            title="周额度剩余"
-                          >
-                            周额度 {weeklyRemain}
-                          </span>
-                        )}
+                        ))}
                         {creditsTags}
                         {relayBalanceBlock}
                         {cardLayout ? null : concurrencyBadge}
@@ -8969,7 +8922,6 @@ export function AccountsScreen({
 
       {createOpen && (
         <div className="motion-overlay fixed inset-0 z-50 grid place-items-center bg-stone-950/35 p-4 backdrop-blur-sm"
-          style={codexOAuthOpen ? { visibility: "hidden" } : undefined}
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) {
               setCreateOpen(false);
@@ -8995,19 +8947,19 @@ export function AccountsScreen({
             </div>
 
             <div className="mt-4 min-h-0 flex-1 overflow-y-auto">
-            <div className="grid gap-1 rounded-xl bg-stone-100 p-1 sm:grid-cols-3">
+            <div className="grid gap-1 rounded-xl bg-stone-100 p-1 sm:grid-cols-4">
               {[
                 ["api", "API 账号"],
-                ...(!mediaView ? [["official", "批量导入"], ["external", "导入其他客户端"]] : []),
+                ...(!mediaView ? [["oauth", "OAuth 导入"], ["official", "批量导入"], ["external", "导入其他客户端"]] : []),
               ].map(([mode, label]) => (
                 <button
                   className={`rounded-lg px-3 py-1.5 text-[13px] font-semibold motion-control ${
                     createMode === mode ? "bg-white text-stone-950 shadow-sm" : "text-stone-500"
                   }`}
-                  disabled={mode === "official" && !officialImportEnabled}
+                  disabled={oauthBusy || createMutation.isPending || ((mode === "official" || mode === "oauth") && !officialImportEnabled)}
                   key={mode}
                   onClick={() => setCreateMode(mode as CreateMode)}
-                  title={mode === "official" && !officialImportEnabled ? officialImportReason : undefined}
+                  title={(mode === "official" || mode === "oauth") && !officialImportEnabled ? officialImportReason : undefined}
                   type="button"
                 >
                   {label}
@@ -9379,6 +9331,16 @@ export function AccountsScreen({
               </div>
             )}
 
+            {createMode === "oauth" && (
+              <div className="mt-4">
+                <label className={labelClass}>
+                  批量名称（选填）
+                  <input aria-label="OAuth 批量名称" className={fieldClass} value={oauthBatchName} onChange={event=>setOAuthBatchName(event.target.value)} placeholder="不填写则不创建批次" />
+                </label>
+                <OAuthImportPanel text={oauthText} onChange={setOAuthText} desktop={desktop} disabled={createMutation.isPending} onBusyChange={setOAuthBusy} owner={oauthImportOwner} />
+              </div>
+            )}
+
             {createMode === "official" && (
               <div className="mt-4 grid gap-3">
                 <p className="text-[13px] leading-5 text-stone-600">
@@ -9445,9 +9407,8 @@ export function AccountsScreen({
                   <input
                     aria-label="导入批量名称"
                     className={fieldClass}
-                    onChange={(event) => { setOfficialBatchName(event.target.value); setCodexOAuthError(null); }}
-                    placeholder="必填，用于标记本次批量导入"
-                    required
+                    onChange={(event) => setOfficialBatchName(event.target.value)}
+                    placeholder="选填，不填写则不创建批次"
                     value={officialBatchName}
                   />
                 </label>
@@ -9467,38 +9428,7 @@ export function AccountsScreen({
                   />
                 </label>
                 <div className="grid gap-2">
-                  <div className={`grid gap-2 ${activePlatform === "codex" ? "sm:grid-cols-2" : ""}`}>
-                    {activePlatform === "codex" && (
-                      <button
-                        aria-label="OAuth 登录 Codex"
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-[13px] font-semibold text-blue-900 motion-control hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
-                        disabled={!desktop || createMutation.isPending}
-                        onClick={() => {
-                          if (!officialBatchName.trim()) { setCodexOAuthError("批量名称不能为空"); return; }
-                          setCodexOAuthError(null);
-                          setCodexOAuthOpen(true);
-                        }}
-                        title={desktop ? "使用官方 Codex CLI 登录，不覆盖现有登录" : "此功能仅桌面端可用。"}
-                        type="button"
-                      >
-                        <KeyRound className="h-3.5 w-3.5" />
-                        OAuth 登录 Codex
-                      </button>
-                    )}
-                    <button
-                      aria-label="订阅登录接入"
-                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-[13px] font-semibold text-blue-900 motion-control hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
-                      disabled={!desktop || createMutation.isPending}
-                      onClick={() => {
-                        if (!officialBatchName.trim()) { setCodexOAuthError("批量名称不能为空"); return; }
-                        setCodexOAuthError(null);
-                        setSubscriptionLoginOpen(true);
-                      }}
-                      title={desktop ? "导入本机已登录的 Claude / Gemini / Grok / Copilot 订阅" : "此功能仅桌面端可用。"}
-                      type="button"
-                    >
-                      订阅登录接入
-                    </button>
+                  <div className="grid gap-2">
                     <button
                       aria-label="导入 JSON 文件"
                       className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-[13px] font-semibold text-blue-900 motion-control hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
@@ -9511,7 +9441,6 @@ export function AccountsScreen({
                       导入 JSON 文件
                     </button>
                   </div>
-                  {codexOAuthError && <p role="alert" className="text-[12px] text-red-700">{codexOAuthError}</p>}
                   {!desktop && (
                     <p className="text-[12px] text-stone-500">此功能仅桌面端可用。</p>
                   )}
@@ -9564,7 +9493,8 @@ export function AccountsScreen({
                 className={primaryButtonClass}
                 disabled={
                   createMutation.isPending ||
-                  (createMode === "official" && !officialImportEnabled) ||
+                  oauthBusy ||
+                  ((createMode === "official" || createMode === "oauth") && !officialImportEnabled) ||
                   (createMode === "external" && externalSelectedIds.size === 0)
                 }
                 onClick={() => createMutation.mutate()}
@@ -9579,26 +9509,6 @@ export function AccountsScreen({
             </div>
           </div>
         </div>
-      )}
-
-      {createOpen && codexOAuthOpen && activePlatform === "codex" && (
-        <CodexOAuthDialog
-          batchName={officialBatchName}
-          onClose={() => setCodexOAuthOpen(false)}
-          onImported={handleCodexOAuthImported}
-        />
-      )}
-
-      {createOpen && subscriptionLoginOpen && activePlatform === "codex" && (
-        <SubscriptionLoginDialog
-          batchName={officialBatchName}
-          onClose={() => setSubscriptionLoginOpen(false)}
-          onImported={async (accounts) => {
-            for (const account of accounts) {
-              await handleCodexOAuthImported(account);
-            }
-          }}
-        />
       )}
 
       {editingCredential && (

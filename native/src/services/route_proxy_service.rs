@@ -1,3 +1,4 @@
+pub use crate::services::official_quota::{apply_official_quota_snapshot, OfficialQuotaSnapshot};
 use crate::adapters::route_config::TargetAdapterRegistry;
 use crate::database::repositories::route_credential_model_repository::RouteCredentialModelRepository;
 use crate::database::repositories::route_credential_repository::RouteCredentialRepository;
@@ -8764,14 +8765,15 @@ pub async fn maybe_refresh_official_credential(
         )
         .await;
     // 在同账号锁之后重读：前一请求可能刚刚轮换了 refresh token。
-    let latest: Option<(String, String)> = sqlx::query_as(
-        "SELECT secret_payload_json, config_json FROM route_credentials WHERE id = ?",
+    let latest: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT secret_payload_json, config_json, provider FROM route_credentials WHERE id = ?",
     )
     .bind(&credential.id)
     .fetch_optional(pool)
     .await
     .map_err(|_| "无法读取账号最新认证".to_string())?;
-    let current = latest.map(|(secret_payload_json, config_json)| SelectedCredential {
+    let provider = latest.as_ref().map(|(_, _, provider)| provider.clone());
+    let current = latest.map(|(secret_payload_json, config_json, _)| SelectedCredential {
         secret_payload_json,
         config_json,
         ..credential.clone()
@@ -8794,6 +8796,30 @@ pub async fn maybe_refresh_official_credential(
     }
     let secret = parse_json_object(&credential.secret_payload_json, "secret")?;
     let config = parse_json_object(&credential.config_json, "config")?;
+    if provider.as_deref() == Some("grok") {
+        let client = build_outbound_http_client(Some(Duration::from_secs(20)))?;
+        if let Some(update) = crate::services::grok_oauth::refresh_grok_credential(&client, &secret, &config).await? {
+            let secret_payload_json = update.secret.to_string();
+            let config_json = update.config.to_string();
+            RouteCredentialRepository::update_secret_and_config(pool, &credential.id, &secret_payload_json, &config_json)
+                .await.map_err(|_| "Grok 刷新凭证保存失败".to_string())?;
+            return Ok(SelectedCredential { secret_payload_json, config_json, ..credential.clone() });
+        }
+        return Ok(credential.clone());
+    }
+    if provider.as_deref() == Some("gemini") {
+        // The existing authentication guard and direct-mode ownership check above
+        // also cover Gemini, including refresh-token rotation and persistence.
+        let client = build_outbound_http_client(Some(Duration::from_secs(20)))?;
+        if let Some(update) = crate::services::gemini_oauth::refresh_gemini_credential(&client, &secret, &config).await? {
+            let secret_payload_json = update.secret.to_string();
+            let config_json = update.config.to_string();
+            RouteCredentialRepository::update_secret_and_config(pool, &credential.id, &secret_payload_json, &config_json)
+                .await.map_err(|_| "Gemini 刷新凭证保存失败".to_string())?;
+            return Ok(SelectedCredential { secret_payload_json, config_json, ..credential.clone() });
+        }
+        return Ok(credential.clone());
+    }
     let has_access = string_value(&secret, "access_token").is_some()
         && !access_token_is_expired_with_secret(&config, Some(&secret));
     if has_access {
@@ -9102,22 +9128,6 @@ fn urlencoding_encode(value: &str) -> String {
     out
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OfficialQuotaSnapshot {
-    pub subscription_type: Option<String>,
-    pub primary_remain: Option<i64>,
-    pub weekly_remain: Option<i64>,
-    pub reset_primary: Option<String>,
-    pub reset_weekly: Option<String>,
-    // Legacy detail fields retained in config_json only.
-    pub quota_remaining: Option<i64>,
-    pub quota_limit: Option<i64>,
-    pub quota_used: Option<i64>,
-    pub credits_has_credits: Option<bool>,
-    pub credits_unlimited: Option<bool>,
-    pub credits_balance: Option<String>,
-    pub rate_limit_reset_credits_available_count: Option<i64>,
-}
 
 fn config_remain_positive(config: &Value, keys: &[&str]) -> bool {
     for key in keys {
@@ -9226,65 +9236,6 @@ fn parse_tokens_actual_limit(text: &str) -> Option<(i64, i64)> {
     Some((used, limit))
 }
 
-pub fn apply_official_quota_snapshot(
-    config_json: &str,
-    snapshot: &OfficialQuotaSnapshot,
-) -> Result<String, String> {
-    let mut config = parse_json_object(config_json, "config")?;
-    let Some(object) = config.as_object_mut() else {
-        return Err("Route credential config JSON must be an object".to_string());
-    };
-    if let Some(subscription_type) = &snapshot.subscription_type {
-        object.insert("subscription_type".to_string(), json!(subscription_type));
-    }
-    if let Some(primary_remain) = snapshot.primary_remain {
-        object.insert("primary_remain".to_string(), json!(primary_remain));
-        // Keep legacy key dual-written for older readers/filters.
-        object.insert("quota_remaining".to_string(), json!(primary_remain));
-    } else if let Some(quota_remaining) = snapshot.quota_remaining {
-        object.insert("quota_remaining".to_string(), json!(quota_remaining));
-        object.insert("primary_remain".to_string(), json!(quota_remaining));
-    }
-    if let Some(weekly_remain) = snapshot.weekly_remain {
-        object.insert("weekly_remain".to_string(), json!(weekly_remain));
-    }
-    if let Some(reset_primary) = &snapshot.reset_primary {
-        object.insert("reset_primary".to_string(), json!(reset_primary));
-    }
-    if let Some(reset_weekly) = &snapshot.reset_weekly {
-        object.insert("reset_weekly".to_string(), json!(reset_weekly));
-    }
-    if let Some(quota_limit) = snapshot.quota_limit {
-        object.insert("quota_limit".to_string(), json!(quota_limit));
-    }
-    if let Some(quota_used) = snapshot.quota_used {
-        object.insert("quota_used".to_string(), json!(quota_used));
-    }
-    if let Some(has_credits) = snapshot.credits_has_credits {
-        object.insert("credits_has_credits".to_string(), json!(has_credits));
-    }
-    if let Some(unlimited) = snapshot.credits_unlimited {
-        object.insert("credits_unlimited".to_string(), json!(unlimited));
-    }
-    if let Some(balance) = &snapshot.credits_balance {
-        object.insert("credits_balance".to_string(), json!(balance));
-    }
-    if let Some(available_count) = snapshot.rate_limit_reset_credits_available_count {
-        object.insert(
-            "rate_limit_reset_credits_available_count".to_string(),
-            json!(available_count),
-        );
-    }
-    let now = Utc::now().to_rfc3339();
-    object.insert("quota_updated_at".to_string(), json!(now.clone()));
-    if snapshot.reset_primary.is_none() && snapshot.primary_remain.is_some() {
-        // Without an exact vendor reset timestamp, stamp primary reset to update time.
-        object
-            .entry("reset_primary".to_string())
-            .or_insert_with(|| json!(now));
-    }
-    Ok(config.to_string())
-}
 
 pub async fn maybe_persist_official_quota_from_response(
     pool: &SqlitePool,
@@ -20764,7 +20715,9 @@ data: [DONE]\n\n";
         assert!(next.contains("\"quota_used\":1177205"));
         assert!(next.contains("\"quota_limit\":1000000"));
         assert!(next.contains("quota_updated_at"));
-        assert!(next.contains("reset_primary"));
+        // Rolling 24H usage does not identify an exact reset timestamp.
+        assert!(snapshot.reset_primary.is_none());
+        assert!(!next.contains("reset_primary"));
     }
 
     #[test]

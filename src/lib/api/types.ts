@@ -1765,6 +1765,9 @@ export type PluginDetail = {
 /** Namespaced preset (`<plugin-id>:<preset-id>`) exposed to the account form. */
 export type PluginPreset = PluginProviderPreset & { plugin_id: string };
 
+export type OAuthVendor = "codex" | "claude" | "gemini" | "grok";
+export type OAuthCredentialDraft = Record<string, unknown>;
+
 export type CodexOAuthMethod = "browser" | "device_code";
 export type CodexOAuthPhase =
   | "starting"
@@ -1787,6 +1790,7 @@ export interface CodexOAuthStatus {
   user_code: string | null;
   expires_at: string;
   account: ImportedCodexAccount | null;
+  credential?: OAuthCredentialDraft | null;
   error: ApiError | null;
 }
 

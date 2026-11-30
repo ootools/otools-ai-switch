@@ -7,6 +7,8 @@ pub mod cc_switch_import_service;
 pub mod claude_trust_service;
 pub mod client_identity;
 pub mod codex_oauth;
+pub(crate) mod official_quota;
+pub(crate) mod gemini_oauth;
 pub mod codex_plus_import_service;
 pub mod codex_reasoning_cache;
 pub mod config_write_service;
@@ -81,3 +83,5 @@ pub mod plugin_actions;
 pub mod plugin_contract;
 pub mod plugin_host;
 pub mod responses_plaintext_reasoning;
+
+pub(crate) mod grok_oauth;

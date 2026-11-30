@@ -1,3 +1,4 @@
+import type { OAuthVendor, OAuthCredentialDraft } from "./types";
 import { getTransport } from "../transport";
 import type {
   ActiveProxyAttemptSnapshot,
@@ -612,6 +613,23 @@ export function reorderRouteCredentials(input: ReorderRouteCredentialInput): Pro
 
 export function createApiRouteCredential(input: CreateApiRouteCredentialInput): Promise<RouteCredential> {
   return invoke("create_api_route_credential", { input });
+}
+
+/** Prepare credentials only; persistence requires an explicit official import. */
+export function startSubscriptionOAuth(input: {
+  vendor: OAuthVendor;
+  method: CodexOAuthMethod;
+}): Promise<CodexOAuthStatus> {
+  return invoke("start_subscription_oauth", { input });
+}
+export function getSubscriptionOAuthStatus(sessionId: string): Promise<CodexOAuthStatus> {
+  return invoke("get_subscription_oauth_status", { session_id: sessionId });
+}
+export function cancelSubscriptionOAuth(sessionId: string): Promise<CodexOAuthStatus> {
+  return invoke("cancel_subscription_oauth", { session_id: sessionId });
+}
+export function prepareSubscriptionLogin(vendor: SubscriptionVendor): Promise<OAuthCredentialDraft[]> {
+  return invoke("prepare_subscription_login", { vendor });
 }
 
 export function startCodexOAuth(input: {

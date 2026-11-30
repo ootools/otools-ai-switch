@@ -1,3 +1,5 @@
+mod provider;
+
 use crate::database::repositories::route_credential_repository::RouteCredentialRepository;
 use crate::error::AppError;
 use crate::models::platform::{PlatformId, PlatformOperation};
@@ -12,6 +14,7 @@ use crate::services::route_proxy_service::{
     SelectedCredential,
 };
 use chrono::{TimeZone, Utc};
+use provider::{OfficialQuotaProvider, OfficialQuotaWindow};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
@@ -101,6 +104,15 @@ async fn refresh_credential(
         });
     }
 
+    let Some(provider) = OfficialQuotaProvider::parse(&credential.provider) else {
+        return Ok(QuotaRefreshOutcome {
+            credential,
+            updated: false,
+            source: "none".to_string(),
+            message: Some("该 provider 暂不支持官方额度查询".to_string()),
+        });
+    };
+
     let selected = SelectedCredential {
         id: credential.id.clone(),
         platform: credential.platform.clone(),
@@ -123,7 +135,7 @@ async fn refresh_credential(
         })?;
 
     let fetch = fetch_official_quota_snapshot(
-        &refreshed.platform,
+        provider,
         &refreshed.secret_payload_json,
         &refreshed.config_json,
     )
@@ -154,6 +166,43 @@ async fn refresh_credential(
             }
         })?;
 
+    let mut next_value: Value =
+        serde_json::from_str(&next_config).map_err(|_| AppError::Validation {
+            code: "validation.route_quota_apply",
+            message: "Invalid quota config".into(),
+            details: None,
+            recoverable: true,
+        })?;
+    next_value["quota_provider"] = json!(provider.as_str());
+    if let Some(windows) = fetch.windows {
+        next_value["quota_windows"] = json!(windows);
+        if provider == OfficialQuotaProvider::Gemini {
+            // Model buckets must not retain historical OpenAI summary values.
+            for key in [
+                "primary_remain",
+                "weekly_remain",
+                "reset_primary",
+                "reset_weekly",
+                "quota_remaining",
+                "quota_limit",
+                "quota_used",
+            ] {
+                next_value.as_object_mut().unwrap().remove(key);
+            }
+        }
+    } else {
+        next_value.as_object_mut().unwrap().remove("quota_windows");
+    }
+    if let Some(project) = fetch.project_id {
+        next_value["gemini_project_id"] = json!(project);
+    }
+    if let Some(message) = &fetch.message {
+        next_value["quota_message"] = json!(message);
+    } else {
+        next_value.as_object_mut().unwrap().remove("quota_message");
+    }
+    let next_config = next_value.to_string();
+
     if next_config == refreshed.config_json
         && refreshed.secret_payload_json == credential.secret_payload_json
     {
@@ -162,7 +211,7 @@ async fn refresh_credential(
             credential: latest,
             updated: false,
             source,
-            message: None,
+            message: fetch.message,
         });
     }
 
@@ -179,36 +228,26 @@ async fn refresh_credential(
         credential: latest,
         updated: true,
         source,
-        message: None,
+        message: fetch.message,
     })
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct QuotaFetchResult {
     snapshot: Option<(OfficialQuotaSnapshot, String)>,
     message: Option<String>,
+    windows: Option<Vec<OfficialQuotaWindow>>,
+    project_id: Option<String>,
 }
 
 async fn fetch_official_quota_snapshot(
-    platform: &str,
+    provider: OfficialQuotaProvider,
     secret_payload_json: &str,
     config_json: &str,
 ) -> Result<QuotaFetchResult, AppError> {
-    let platform = PlatformId::parse(platform)?;
-    PlatformCapabilityService::require(platform, PlatformOperation::OfficialQuota)?;
-    let platform_key = platform.as_str();
     let secret = parse_json_object(secret_payload_json, "secret")?;
     let config = parse_json_object(config_json, "config")?;
-    let auth = quota_request_auth(&secret, &config)?;
-
-    let candidates = quota_endpoint_candidates(platform_key, &config);
-    if candidates.is_empty() {
-        return Ok(QuotaFetchResult {
-            snapshot: None,
-            message: Some("No official quota endpoint is configured for this platform".to_string()),
-        });
-    }
-
+    let provider_key = provider.as_str();
     let client = build_outbound_http_client(Some(QUOTA_HTTP_TIMEOUT)).map_err(|message| {
         AppError::Validation {
             code: "validation.route_quota_http_client",
@@ -217,14 +256,66 @@ async fn fetch_official_quota_snapshot(
             recoverable: true,
         }
     })?;
+    if provider == OfficialQuotaProvider::Gemini {
+        let Some(token) = string_value(&secret, "access_token") else {
+            return Ok(QuotaFetchResult {
+                message: Some("Gemini 凭证缺少 access_token".into()),
+                ..Default::default()
+            });
+        };
+        return Ok(
+            match provider::fetch_gemini(&client, token, &config).await {
+                Ok(result) => {
+                    let snapshot = OfficialQuotaSnapshot {
+                        subscription_type: result.subscription_type,
+                        primary_remain: None,
+                        weekly_remain: None,
+                        reset_primary: None,
+                        reset_weekly: None,
+                        quota_remaining: None,
+                        quota_limit: None,
+                        quota_used: None,
+                        credits_has_credits: None,
+                        credits_unlimited: None,
+                        credits_balance: None,
+                        rate_limit_reset_credits_available_count: None,
+                    };
+                    QuotaFetchResult {
+                        snapshot: Some((snapshot, "gemini.code_assist_quota".into())),
+                        windows: Some(result.windows),
+                        project_id: result.project_id,
+                        message: result.message,
+                    }
+                }
+                Err(message) => QuotaFetchResult {
+                    message: Some(message),
+                    ..Default::default()
+                },
+            },
+        );
+    }
+    let candidates = quota_endpoint_candidates(provider_key, &config);
+    if candidates.is_empty() {
+        return Ok(QuotaFetchResult {
+            snapshot: None,
+            message: Some("No official quota endpoint is configured for this provider".to_string()),
+            ..Default::default()
+        });
+    }
+
+    let auth = quota_request_auth(provider, &secret, &config)?;
 
     let mut diagnostics: Vec<String> = Vec::new();
     for candidate in candidates {
-        match request_quota_snapshot(&client, platform_key, &auth, &secret, &candidate).await {
-            Ok(Some(snapshot)) => {
+        match request_quota_data(&client, provider, &auth, &secret, &candidate).await {
+            Ok(Some(data)) => {
+                let message = (provider == OfficialQuotaProvider::Grok && data.windows.is_empty())
+                    .then(|| "Grok 当前仅返回订阅信息，未提供可查询的额度窗口和重置时间。".to_string());
                 return Ok(QuotaFetchResult {
-                    snapshot: Some((snapshot, candidate.source)),
-                    message: None,
+                    snapshot: Some((data.summary, candidate.source)),
+                    windows: Some(data.windows),
+                    message,
+                    ..Default::default()
                 });
             }
             Ok(None) => continue,
@@ -238,6 +329,7 @@ async fn fetch_official_quota_snapshot(
     Ok(QuotaFetchResult {
         snapshot: None,
         message: quota_fetch_failure_message(&diagnostics),
+        ..Default::default()
     })
 }
 
@@ -261,15 +353,21 @@ enum QuotaRequestAuth {
     AgentIdentity(AgentIdentityHeaders),
 }
 
-fn quota_request_auth(secret: &Value, config: &Value) -> Result<QuotaRequestAuth, AppError> {
-    if let Some(agent_identity) =
+fn quota_request_auth(
+    provider: OfficialQuotaProvider,
+    secret: &Value,
+    config: &Value,
+) -> Result<QuotaRequestAuth, AppError> {
+    if let Some(agent_identity) = if provider == OfficialQuotaProvider::OpenAi {
         resolve_agent_identity_headers(secret, config).map_err(|message| AppError::Validation {
             code: "validation.route_quota_agent_identity",
             message,
             details: None,
             recoverable: true,
         })?
-    {
+    } else {
+        None
+    } {
         return Ok(QuotaRequestAuth::AgentIdentity(agent_identity));
     }
 
@@ -283,10 +381,10 @@ fn quota_request_auth(secret: &Value, config: &Value) -> Result<QuotaRequestAuth
         })
 }
 
-fn quota_endpoint_candidates(platform: &str, config: &Value) -> Vec<QuotaEndpointCandidate> {
+fn quota_endpoint_candidates(provider: &str, config: &Value) -> Vec<QuotaEndpointCandidate> {
     let mut out = Vec::new();
-    match platform {
-        "codex" => {
+    match OfficialQuotaProvider::parse(provider) {
+        Some(OfficialQuotaProvider::OpenAi) => {
             if let Some(base_url) = string_value(config, "base_url") {
                 push_codex_usage_candidate(&mut out, base_url, "codex.config_usage");
             } else {
@@ -298,7 +396,7 @@ fn quota_endpoint_candidates(platform: &str, config: &Value) -> Vec<QuotaEndpoin
                 );
             }
         }
-        "claude" => {
+        Some(OfficialQuotaProvider::Claude) => {
             out.push(QuotaEndpointCandidate {
                 url: "https://api.anthropic.com/api/oauth/usage".to_string(),
                 source: "claude.oauth_usage".to_string(),
@@ -311,29 +409,14 @@ fn quota_endpoint_candidates(platform: &str, config: &Value) -> Vec<QuotaEndpoin
                 style: QuotaEndpointStyle::ClaudeOauthUsage,
             });
         }
-        "grok" => {
-            let base = string_value(config, "base_url")
-                .unwrap_or("https://cli-chat-proxy.grok.com/v1")
-                .trim_end_matches('/')
-                .to_string();
-            // Best-effort status endpoints; parsers keep remain NULL unless fields are present.
+        Some(OfficialQuotaProvider::Grok) => {
+            // xai-org/grok-build: subscription_check::single_check and xai-grok-env.
+            // /usage and /me were guesses, not subscription quota contracts.
             out.push(QuotaEndpointCandidate {
-                url: format!("{base}/usage"),
-                source: "grok.usage".to_string(),
+                url: "https://cli-chat-proxy.grok.com/v1/user?include=subscription".to_string(),
+                source: "grok.user_subscription".to_string(),
                 style: QuotaEndpointStyle::GrokStatus,
             });
-            out.push(QuotaEndpointCandidate {
-                url: format!("{base}/me"),
-                source: "grok.me".to_string(),
-                style: QuotaEndpointStyle::GrokStatus,
-            });
-            if !base.contains("api.x.ai") {
-                out.push(QuotaEndpointCandidate {
-                    url: "https://api.x.ai/v1/usage".to_string(),
-                    source: "grok.api_usage".to_string(),
-                    style: QuotaEndpointStyle::GrokStatus,
-                });
-            }
         }
         _ => {}
     }
@@ -381,13 +464,18 @@ fn push_quota_candidate(
     });
 }
 
-async fn request_quota_snapshot(
+struct FetchedQuotaSnapshot {
+    summary: OfficialQuotaSnapshot,
+    windows: Vec<OfficialQuotaWindow>,
+}
+
+async fn request_quota_data(
     client: &reqwest::Client,
-    platform: &str,
+    provider: OfficialQuotaProvider,
     auth: &QuotaRequestAuth,
     secret: &Value,
     candidate: &QuotaEndpointCandidate,
-) -> Result<Option<OfficialQuotaSnapshot>, String> {
+) -> Result<Option<FetchedQuotaSnapshot>, String> {
     let mut request = client
         .get(&candidate.url)
         .header("accept", "application/json");
@@ -442,7 +530,7 @@ async fn request_quota_snapshot(
                 .header("user-agent", "grok-cli")
                 .header("x-client-name", "grok-cli")
                 .header("x-app-version", "0.2.93")
-                .header("x-token-auth", "xai-grok-cli");
+                .header("X-XAI-Token-Auth", "xai-grok-cli");
         }
     }
 
@@ -496,7 +584,6 @@ async fn request_quota_snapshot(
         QuotaEndpointStyle::GrokStatus => parse_grok_quota_snapshot(&value),
     };
 
-    let _ = platform;
     if snapshot.is_none() {
         return Err(format!(
             "Quota response from {} ({}) had no supported quota fields: {}",
@@ -505,7 +592,38 @@ async fn request_quota_snapshot(
             quota_response_snippet(&body)
         ));
     }
-    Ok(snapshot)
+    let Some(summary) = snapshot else {
+        return Ok(None);
+    };
+    let windows = [
+        (
+            false,
+            summary.primary_remain.or(summary.quota_remaining),
+            summary.reset_primary.clone(),
+        ),
+        (true, summary.weekly_remain, summary.reset_weekly.clone()),
+    ]
+    .into_iter()
+    .filter_map(|(weekly, remaining, reset_at)| {
+        if remaining.is_none() && reset_at.is_none() {
+            return None;
+        }
+        let (label, unit) = provider::standard_window_metadata(provider, &value, weekly);
+        Some(OfficialQuotaWindow {
+            id: if weekly { "weekly" } else { "primary" }.into(),
+            label,
+            remaining: if unit.as_deref() == Some("percent") {
+                provider::standard_remaining_percent(provider, &value, weekly)
+                    .or_else(|| remaining.map(|v| v as f64))
+            } else {
+                remaining.map(|v| v as f64)
+            },
+            unit,
+            reset_at,
+        })
+    })
+    .collect();
+    Ok(Some(FetchedQuotaSnapshot { summary, windows }))
 }
 
 fn codex_account_id(secret: &Value) -> Option<&str> {
@@ -810,7 +928,9 @@ pub fn parse_grok_quota_snapshot(value: &Value) -> Option<OfficialQuotaSnapshot>
     }
 
     let subscription_type = subscription_type_from(value).or_else(|| {
-        string_value(value, "plan")
+        string_value(value, "subscriptionTier")
+            .or_else(|| string_value(value, "subscription_tier"))
+            .or_else(|| string_value(value, "plan"))
             .or_else(|| string_value(value, "tier"))
             .map(str::to_string)
     });
@@ -841,7 +961,6 @@ pub fn parse_grok_quota_snapshot(value: &Value) -> Option<OfficialQuotaSnapshot>
             "resets_at",
             "reset_at",
             "resetAt",
-            "expires_at",
         ],
     );
     let reset_weekly = first_time(value, &["reset_weekly", "weekly_reset_at", "weeklyResetAt"]);
@@ -901,25 +1020,7 @@ fn window_remain(value: Option<&Value>) -> Option<WindowRemain> {
         (Some(limit), Some(used)) => Some((limit - used).max(0)),
         _ => None,
     })
-    .or_else(|| {
-        // utilization / used_percent -> remaining percent in 0..=100.
-        let used_percent = first_f64(
-            value,
-            &[
-                "used_percent",
-                "usedPercent",
-                "utilization",
-                "utilized",
-                "percent_used",
-            ],
-        )?;
-        let percent = if used_percent <= 1.0 {
-            used_percent * 100.0
-        } else {
-            used_percent
-        };
-        Some((100.0 - percent).round().clamp(0.0, 100.0) as i64)
-    });
+    .or_else(|| provider::remaining_percent(value).map(|remaining| remaining.round() as i64));
 
     let reset_at = first_time(
         value,
@@ -1048,17 +1149,6 @@ fn first_i64(value: &Value, keys: &[&str]) -> Option<i64> {
         // Support nested common containers.
         if let Some(item) = value.pointer(&format!("/{key}")) {
             if let Some(number) = as_i64(item) {
-                return Some(number);
-            }
-        }
-    }
-    None
-}
-
-fn first_f64(value: &Value, keys: &[&str]) -> Option<f64> {
-    for key in keys {
-        if let Some(item) = value.get(*key) {
-            if let Some(number) = as_f64(item) {
                 return Some(number);
             }
         }
@@ -1202,9 +1292,36 @@ mod tests {
     }
 
     #[test]
+    fn quota_dispatch_uses_saved_provider_not_unified_pool_name() {
+        let openai = quota_endpoint_candidates("openai", &json!({}));
+        assert_eq!(openai.len(), 1);
+        assert_eq!(openai[0].style, QuotaEndpointStyle::CodexWham);
+        let claude = quota_endpoint_candidates("claude", &json!({}));
+        assert!(claude
+            .iter()
+            .all(|c| c.style == QuotaEndpointStyle::ClaudeOauthUsage));
+        assert!(!claude.is_empty());
+        assert!(
+            quota_endpoint_candidates("codex", &json!({})).is_empty(),
+            "pool identity is not a provider"
+        );
+        assert!(quota_endpoint_candidates("unknown", &json!({})).is_empty());
+    }
+
+    #[test]
+    fn missing_reset_is_never_fabricated_from_refresh_time() {
+        let snapshot =
+            parse_claude_quota_snapshot(&json!({"five_hour":{"utilization":20}})).unwrap();
+        let config: Value =
+            serde_json::from_str(&apply_official_quota_snapshot("{}", &snapshot).unwrap()).unwrap();
+        assert!(config.get("quota_updated_at").is_some());
+        assert!(config.get("reset_primary").is_none());
+    }
+
+    #[test]
     fn codex_candidates_use_official_chatgpt_wham_endpoint() {
         let candidates = quota_endpoint_candidates(
-            "codex",
+            "openai",
             &json!({"base_url":"https://chatgpt.com/backend-api/codex"}),
         );
         let urls = candidates
@@ -1219,7 +1336,7 @@ mod tests {
     #[test]
     fn codex_candidates_normalize_chatgpt_host_to_backend_api_wham() {
         let candidates =
-            quota_endpoint_candidates("codex", &json!({"base_url":"https://chatgpt.com"}));
+            quota_endpoint_candidates("openai", &json!({"base_url":"https://chatgpt.com"}));
         let urls = candidates
             .iter()
             .map(|candidate| candidate.url.as_str())
@@ -1232,7 +1349,7 @@ mod tests {
     #[test]
     fn codex_candidates_use_codex_api_usage_for_non_chatgpt_base() {
         let candidates =
-            quota_endpoint_candidates("codex", &json!({"base_url":"https://example.test"}));
+            quota_endpoint_candidates("openai", &json!({"base_url":"https://example.test"}));
         let urls = candidates
             .iter()
             .map(|candidate| candidate.url.as_str())
@@ -1493,7 +1610,7 @@ mod tests {
     #[test]
     fn parse_claude_utilization_percent() {
         let value = json!({
-            "five_hour": { "utilization": 0.25, "resets_at": "2026-07-22T12:00:00Z" },
+            "five_hour": { "utilization": 25.0, "resets_at": "2026-07-22T12:00:00Z" },
             "seven_day": { "used_percent": 10.0, "resets_at": "2026-07-28T12:00:00Z" },
             "subscription_type": "pro"
         });
@@ -1664,9 +1781,9 @@ mod tests {
             style: QuotaEndpointStyle::CodexWham,
         };
 
-        let snapshot = request_quota_snapshot(
+        let snapshot = request_quota_data(
             &client,
-            "codex",
+            OfficialQuotaProvider::OpenAi,
             &QuotaRequestAuth::Bearer("at-test".to_string()),
             &secret,
             &candidate,
@@ -1675,7 +1792,7 @@ mod tests {
         .expect("request")
         .expect("snapshot");
 
-        assert_eq!(snapshot.primary_remain, Some(12));
+        assert_eq!(snapshot.summary.primary_remain, Some(12));
         let headers = seen_headers
             .lock()
             .expect("headers lock")
@@ -1729,9 +1846,9 @@ mod tests {
             style: QuotaEndpointStyle::CodexWham,
         };
 
-        let snapshot = request_quota_snapshot(
+        let snapshot = request_quota_data(
             &client,
-            "codex",
+            OfficialQuotaProvider::OpenAi,
             &QuotaRequestAuth::AgentIdentity(AgentIdentityHeaders {
                 authorization: "AgentAssertion token-test".to_string(),
                 chatgpt_account_id: "account-agent-1".to_string(),
@@ -1744,7 +1861,7 @@ mod tests {
         .expect("request")
         .expect("snapshot");
 
-        assert_eq!(snapshot.primary_remain, Some(88));
+        assert_eq!(snapshot.summary.primary_remain, Some(88));
         let headers = seen_headers
             .lock()
             .expect("headers lock")
@@ -1780,5 +1897,29 @@ mod tests {
         assert!(err.contains("status 403"));
         assert!(err.contains("VPN/proxy IP"));
         assert!(!err.contains("<html>"));
+    }
+}
+
+#[cfg(test)]
+mod grok_official_tests {
+    use super::*;
+    #[test]
+    fn uses_upstream_user_subscription_endpoint_not_guessed_usage_paths() {
+        let candidates = quota_endpoint_candidates("grok", &json!({"base_url":"https://untrusted.test/v1"}));
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].url, "https://cli-chat-proxy.grok.com/v1/user?include=subscription");
+    }
+    #[test]
+    fn actual_grok_user_response_reports_subscription_without_fabricating_limits() {
+        let snapshot = parse_grok_quota_snapshot(&json!({"userId":"u1","subscriptionTier":"SuperGrok"})).unwrap();
+        assert_eq!(snapshot.subscription_type.as_deref(), Some("SuperGrok"));
+        assert!(snapshot.primary_remain.is_none()); assert!(snapshot.weekly_remain.is_none());
+        assert!(snapshot.reset_primary.is_none()); assert!(snapshot.reset_weekly.is_none());
+    }
+    #[test]
+    fn token_expiry_is_not_a_quota_reset_and_unknown_response_is_not_zero() {
+        let snapshot = parse_grok_quota_snapshot(&json!({"remaining":5,"expires_at":"2027-01-01T00:00:00Z"})).unwrap();
+        assert!(snapshot.reset_primary.is_none());
+        assert!(parse_grok_quota_snapshot(&json!({"userId":"u1"})).is_none());
     }
 }

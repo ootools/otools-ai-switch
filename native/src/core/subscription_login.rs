@@ -87,6 +87,12 @@ pub fn detect_subscription_login(vendor: SubscriptionVendor) -> Result<Option<St
 /// Normalize a raw CLI credentials file into the CPA shape the shared parser
 /// already understands. Existing explicit type/vendor fields are preserved.
 fn typed_payload(vendor: SubscriptionVendor, text: &str) -> Result<String, AppError> {
+    if vendor == SubscriptionVendor::Grok {
+        let value: Value = serde_json::from_str(text).map_err(|_| prepare_error())?;
+        if value.as_object().is_some_and(|o| o.keys().any(|key| key.starts_with("https://auth.x.ai::"))) {
+            return Ok(crate::services::codex_oauth::prepare_grok_login(text)?.to_string());
+        }
+    }
     let Some(hint) = vendor.type_hint() else {
         return Ok(text.to_string());
     };
@@ -105,6 +111,26 @@ fn typed_payload(vendor: SubscriptionVendor, text: &str) -> Result<String, AppEr
         details: None,
         recoverable: true,
     })
+}
+
+/// Read-only preparation for the explicit-save OAuth draft; never touches the DB.
+pub async fn prepare_subscription_login_core(vendor: SubscriptionVendor) -> Result<Vec<Value>, AppError> {
+    let path = detect_subscription_login(vendor)?.ok_or_else(|| AppError::Validation {
+        code: "validation.subscription_login_not_found",
+        message: "No local subscription login file was found".into(), details: None, recoverable: true,
+    })?;
+    let metadata = tokio::fs::metadata(&path).await.map_err(|_| prepare_error())?;
+    if metadata.len() > 1024 * 1024 { return Err(prepare_error()); }
+    let text = tokio::fs::read_to_string(path).await.map_err(|_| prepare_error())?;
+    let typed = typed_payload(vendor, &text).map_err(|_| prepare_error())?;
+    let credentials = parse_cpa_text(&typed).map_err(|_| prepare_error())?;
+    credentials.iter().map(crate::services::codex_oauth::credential::prepared_payload).collect()
+}
+fn prepare_error() -> AppError {
+    AppError::Validation {
+        code: "validation.subscription_login_invalid", message: "Could not prepare local login credentials".into(),
+        details: None, recoverable: true,
+    }
 }
 
 /// Import the detected login file as one or more official accounts.
@@ -203,5 +229,21 @@ mod tests {
                 .iter()
                 .all(|path| !Path::new(path).is_absolute()));
         }
+    }
+}
+
+#[cfg(test)]
+mod grok_native_tests {
+    use super::*;
+    #[test]
+    fn local_official_grok_auth_store_stages_correct_provider_and_refresh_metadata() {
+        let raw = r#"{"https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828":{"key":"grok-access-fixture","auth_mode":"oidc","refresh_token":"grok-refresh-fixture","user_id":"grok-user","email":"grok@example.test","expires_at":"2027-01-01T00:00:00Z"}}"#;
+        let typed = typed_payload(SubscriptionVendor::Grok, raw).unwrap();
+        let credentials = parse_cpa_text(&typed).unwrap();
+        assert_eq!(credentials.len(), 1); assert_eq!(credentials[0].platform, "grok");
+        let payload = crate::services::codex_oauth::credential::prepared_payload(&credentials[0]).unwrap();
+        assert_eq!(payload["access_token"], "grok-access-fixture");
+        assert_eq!(payload["client_id"], "b1a00492-073a-47ea-816f-4c329264a828");
+        assert_eq!(payload["token_endpoint"], "https://auth.x.ai/oauth2/token");
     }
 }

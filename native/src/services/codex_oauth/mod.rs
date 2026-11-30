@@ -1,5 +1,7 @@
 pub(crate) mod credential;
 mod process;
+mod providers;
+pub(crate) use providers::grok_credential as prepare_grok_login;
 
 use crate::error::{ApiError, AppError};
 use chrono::Utc;
@@ -32,10 +34,25 @@ fn oauth_error(code: &'static str, message: &str) -> crate::error::AppError {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OAuthVendor {
+    #[default]
+    Codex,
+    Claude,
+    Gemini,
+    Grok,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct StartCodexOAuthInput {
     pub method: CodexOAuthMethod,
+    #[serde(default)]
     pub batch_name: String,
+    #[serde(default)]
+    pub vendor: OAuthVendor,
+    #[serde(default)]
+    pub prepare_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -68,6 +85,7 @@ pub struct CodexOAuthStatus {
     pub user_code: Option<String>,
     pub expires_at: String,
     pub account: Option<ImportedCodexAccount>,
+    pub credential: Option<serde_json::Value>,
     pub error: Option<crate::error::ApiError>,
 }
 
@@ -94,10 +112,14 @@ impl CodexOAuthRuntime {
         pool: SqlitePool,
         input: StartCodexOAuthInput,
     ) -> Result<CodexOAuthStatus, AppError> {
+        let vendor = input.vendor;
         self.start_with_factory(
             pool,
             input,
             || {
+                if vendor != OAuthVendor::Codex {
+                    return providers::login_process(vendor);
+                }
                 let executable = process::resolve_codex()?;
                 Ok(Box::new(process::CodexProcess::spawn(&executable)?))
             },
@@ -116,7 +138,7 @@ impl CodexOAuthRuntime {
     where
         F: FnOnce() -> Result<Box<dyn process::LoginProcess>, AppError>,
     {
-        if input.batch_name.trim().is_empty() {
+        if !input.prepare_only && input.batch_name.trim().is_empty() {
             return Err(oauth_error(
                 "validation.batch_name_required",
                 "Batch name is required",
@@ -146,6 +168,7 @@ impl CodexOAuthRuntime {
             expires_at: (Utc::now() + chrono::Duration::from_std(lifetime).unwrap_or_default())
                 .to_rfc3339(),
             account: None,
+            credential: None,
             error: None,
         };
         let (status_tx, status_rx) = watch::channel(snapshot.clone());
@@ -260,7 +283,18 @@ async fn run_login(
         });
         process.wait_for_login().await?;
         let auth = process.read_auth_json().await?;
-        credential::parse_auth_json(&auth, info.client_id.as_deref())
+        match input.vendor {
+            OAuthVendor::Codex => credential::parse_auth_json(&auth, info.client_id.as_deref()),
+            _ => crate::services::cpa_import_service::parse_cpa_text(&auth)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| {
+                    oauth_error(
+                        "oauth.invalid_credentials",
+                        "No OAuth credential was returned",
+                    )
+                }),
+        }
     };
     let (mut phase, mut error, credential) = tokio::select! {
         biased;
@@ -275,6 +309,7 @@ async fn run_login(
     // A cleanup failure is therefore actionable without duplicating an account on retry.
     let cleanup = process.cleanup(credential.is_none()).await;
     let mut account = None;
+    let mut prepared = None;
     if let Err(cleanup_error) = cleanup {
         phase = CodexOAuthPhase::Failed;
         error = Some(cleanup_error);
@@ -283,6 +318,17 @@ async fn run_login(
         // Once the transaction starts, cancellation waits and returns its outcome.
         if *cancel.borrow() {
             phase = CodexOAuthPhase::Cancelled;
+        } else if input.prepare_only {
+            match credential::prepared_payload(&credential) {
+                Ok(payload) => {
+                    prepared = Some(payload);
+                    phase = CodexOAuthPhase::Succeeded;
+                }
+                Err(prepare_error) => {
+                    error = Some(prepare_error);
+                    phase = CodexOAuthPhase::Failed;
+                }
+            }
         } else {
             status.send_modify(|snapshot| {
                 snapshot.status = CodexOAuthPhase::Importing;
@@ -306,6 +352,7 @@ async fn run_login(
         snapshot.authorization_url = None;
         snapshot.user_code = None;
         snapshot.account = account;
+        snapshot.credential = prepared;
         snapshot.error = error.map(ApiError::from);
     });
 }

@@ -6,6 +6,10 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  startSubscriptionOAuth,
+  getSubscriptionOAuthStatus,
+  cancelSubscriptionOAuth,
+  prepareSubscriptionLogin,
   startCodexOAuth,
   getCodexOAuthStatus,
   cancelCodexOAuth,
@@ -98,6 +102,10 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 }));
 
 vi.mock("../src/lib/api/client", () => ({
+  startSubscriptionOAuth: vi.fn(),
+  getSubscriptionOAuthStatus: vi.fn(),
+  cancelSubscriptionOAuth: vi.fn(),
+  prepareSubscriptionLogin: vi.fn(),
   startCodexOAuth: vi.fn(),
   getCodexOAuthStatus: vi.fn(),
   cancelCodexOAuth: vi.fn(),
@@ -191,6 +199,7 @@ const credentialsFixture: RouteCredential[] = [
     id: "cred-official-1",
     platform: "codex",
     kind: "official",
+    provider: "openai",
     display_name: "Team Account",
     email: "team@example.com",
     status: "ok",
@@ -829,7 +838,7 @@ describe("AccountsScreen", () => {
     renderScreen("codex", "out_of_pool", false, createQueryClient(), undefined, onOpenClientSetup);
     await userEvent.click(await screen.findByRole("button", { name: "启用 Team Account 的直连模式" }));
     await userEvent.click(screen.getByRole("button", { name: "确认启用直连" }));
-    await waitFor(() => expect(enableClientDirectMode).toHaveBeenCalledWith("cred-official-1"));
+    await waitFor(() => expect(enableClientDirectMode).toHaveBeenCalledWith("cred-official-1", "codex", "codex"));
     expect(await screen.findByRole("button", { name: "Team Account 直连中，恢复算力池" })).toBeInTheDocument();
     expect(localStorage.getItem("ai-switch:direct-mode-notice:v1")).toBe("accepted");
     expect(screen.getByRole("status")).toHaveTextContent(/重启/);
@@ -1715,6 +1724,45 @@ describe("AccountsScreen", () => {
 
 
 
+
+  it("explicitly shows unavailable provider quota without inventing zero", async () => {
+    vi.mocked(listRouteCredentials).mockResolvedValue([{
+      ...credentialsFixture[0], provider: "gemini", quota_updated_at: "2026-11-30T12:00:00Z",
+      config_json: JSON.stringify({ quota_provider: "gemini", quota_windows: [], quota_message: "未返回项目标识，请先在官方 CLI 完成初始化" }),
+    }]);
+    renderScreen();
+    const notice = await screen.findByTestId("account-quota-unavailable-cred-official-1");
+    expect(notice).toHaveTextContent("额度暂未提供");
+    expect(notice).toHaveAttribute("title", "未返回项目标识，请先在官方 CLI 完成初始化");
+    expect(screen.queryByText(/5H额度 0|周额度 0/)).not.toBeInTheDocument();
+  });
+
+  it("shows separate provider quota resets and last refresh time", async () => {
+    vi.mocked(listRouteCredentials).mockResolvedValue([{
+      ...credentialsFixture[0], provider: "claude", primary_remain: 15, weekly_remain: 60,
+      reset_primary: "2026-12-01T01:00:00Z", reset_weekly: "2026-12-06T00:00:00Z",
+      quota_updated_at: "2026-11-30T12:00:00Z",
+    }]);
+    renderScreen();
+    const resets = await screen.findByTestId("account-reset-time-cred-official-1");
+    expect(resets).toHaveTextContent("5H重置 2026-12-01T01:00:00Z");
+    expect(resets).toHaveTextContent("周额度重置 2026-12-06T00:00:00Z");
+    expect(resets).not.toHaveTextContent("2026-11-30T12:00:00Z");
+    expect(screen.getByTestId("account-quota-updated-cred-official-1")).toHaveTextContent("2026-11-30T12:00:00Z");
+  });
+
+  it("shows Gemini model quotas in the unified pool without five-hour or weekly badges", async () => {
+    vi.mocked(listRouteCredentials).mockResolvedValue([{
+      ...credentialsFixture[0], provider: "gemini", primary_remain: 99, weekly_remain: 99,
+      config_json: JSON.stringify({ quota_provider: "gemini", quota_windows: [
+        { id: "gemini-pro:0", label: "gemini-pro", remaining: 42.5, unit: "percent", reset_at: "2026-12-01T00:00:00Z" },
+      ] }),
+    }]);
+    renderScreen();
+    expect(await screen.findByText("gemini-pro 42.5%")).toBeInTheDocument();
+    expect(screen.queryByText(/5H额度|周额度/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("account-reset-time-cred-official-1")).toHaveTextContent("gemini-pro重置 2026-12-01T00:00:00Z");
+  });
 
   it("shows a friendly subscription type and keeps the raw value in hover metadata", async () => {
     vi.mocked(listRouteCredentials).mockResolvedValue([
@@ -2836,63 +2884,73 @@ describe("AccountsScreen", () => {
     expect(screen.getByLabelText("账号 JSON").getAttribute("placeholder")).toContain('"provider": "claude"');
   });
 
-  it("places Codex OAuth beside JSON import and requires the shared batch name", async () => {
+  it("imports JSON without requiring a batch name", async () => {
     renderScreen();
     await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
     await userEvent.click(screen.getByRole("button", { name: "批量导入" }));
-    const oauth = screen.getByRole("button", { name: "OAuth 登录 Codex" });
-    const files = screen.getByRole("button", { name: "导入 JSON 文件" });
-    expect(oauth.parentElement).toBe(files.parentElement);
-    await userEvent.click(oauth);
-    expect(screen.getByText("批量名称不能为空")).toBeInTheDocument();
-    expect(screen.queryByRole("dialog", { name: "OAuth 登录 Codex" })).not.toBeInTheDocument();
-    expect(startCodexOAuth).not.toHaveBeenCalled();
-    await userEvent.type(screen.getByLabelText("导入批量名称"), "OAuth batch");
-    await userEvent.click(oauth);
-    expect(screen.getByRole("dialog", { name: "OAuth 登录 Codex" })).toHaveTextContent("OAuth batch");
-    expect(screen.getByLabelText("账号 JSON")).not.toBeVisible();
+    expect(screen.getByLabelText("导入批量名称")).not.toBeRequired();
+    fireEvent.change(screen.getByLabelText("账号 JSON"), { target: { value: '{"type":"claude","access_token":"at"}' } });
+    await userEvent.click(screen.getByRole("button", { name: "保存账号" }));
+    await waitFor(() => expect(importOfficialRouteCredentialsFromText).toHaveBeenCalledWith({
+      text: '{"type":"claude","access_token":"at"}', batch_name: null,
+    }));
   });
 
-  it("disables Codex OAuth in Web mode and hides it for other platforms", async () => {
+  it("separates OAuth and bulk tabs and preserves independent drafts", async () => {
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
+    await userEvent.click(screen.getByRole("button", { name: "批量导入" }));
+    fireEvent.change(screen.getByLabelText("账号 JSON"), { target: { value:"bulk-draft" } });
+    await userEvent.click(screen.getByRole("button", { name: "OAuth 导入" }));
+    expect(screen.getByLabelText("OAuth 批量名称")).not.toBeRequired();
+    expect(screen.queryByRole("button", { name:"导入 JSON 文件" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("OAuth 凭证列表"), { target:{value:'[{"type":"grok","access_token":"oauth"}]'} });
+    await userEvent.click(screen.getByRole("button", { name:"批量导入" }));
+    expect(screen.getByLabelText("账号 JSON")).toHaveValue("bulk-draft");
+    await userEvent.click(screen.getByRole("button", { name:"OAuth 导入" }));
+    expect(screen.getByLabelText("OAuth 凭证列表")).toHaveValue('[{"type":"grok","access_token":"oauth"}]');
+  });
+
+  it("disables native OAuth in Web mode without adding a platform selector", async () => {
     vi.mocked(isDesktop).mockReturnValue(false);
-    const { unmount } = renderScreen();
-    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
-    await userEvent.click(screen.getByRole("button", { name: "批量导入" }));
-    expect(screen.getByRole("button", { name: "OAuth 登录 Codex" })).toBeDisabled();
-    unmount();
-    vi.mocked(isDesktop).mockReturnValue(true);
-    renderScreen("claude");
-    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
-    await userEvent.click(screen.getByRole("button", { name: "批量导入" }));
-    expect(screen.queryByRole("button", { name: "OAuth 登录 Codex" })).not.toBeInTheDocument();
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name:"新增账号" }));
+    await userEvent.click(screen.getByRole("button", { name:"OAuth 导入" }));
+    expect(screen.getByRole("button", { name:"OAuth 登录 Grok" })).toBeDisabled();
+    expect(screen.queryByRole("combobox", {name:/平台/})).not.toBeInTheDocument();
   });
 
-  it.each([true, false])("imports a Codex OAuth account with join-current-group=%s without changing JSON", async (join) => {
-    const status = {
-      session_id: "oauth-session", method: "browser" as const, status: "succeeded" as const,
-      authorization_url: null, user_code: null, expires_at: "2026-09-15T01:00:00Z",
-      account: { id: "oauth-account", display_name: "oauth@example.test", email: "oauth@example.test" }, error: null,
-    };
-    vi.mocked(startCodexOAuth).mockResolvedValue(status);
+  it.each([true, false])("stages Grok OAuth then explicitly saves into the unified pool with join=%s", async (join) => {
+    vi.mocked(startSubscriptionOAuth).mockResolvedValue({
+      session_id:"staged-session", method:"browser", status:"succeeded", authorization_url:null,
+      user_code:null, expires_at:"2027-01-01T00:00:00Z", account:null,
+      credential:{type:"grok",access_token:"fixture-oauth-secret"}, error:null,
+    });
     renderScreen();
-    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
-    await userEvent.click(screen.getByRole("button", { name: "批量导入" }));
-    await userEvent.type(screen.getByLabelText("导入批量名称"), "OAuth batch");
-    fireEvent.change(screen.getByLabelText("账号 JSON"), { target: { value: "user-owned-json" } });
-    await userEvent.click(screen.getByLabelText("提交完重置表单"));
+    await userEvent.click(await screen.findByRole("button", { name:"新增账号" }));
+    await userEvent.click(screen.getByRole("button", { name:"OAuth 导入" }));
     if (!join) await userEvent.click(screen.getByLabelText("创建后加入当前分组"));
-    await userEvent.click(screen.getByRole("button", { name: "OAuth 登录 Codex" }));
-    await userEvent.click(screen.getByRole("button", { name: "浏览器授权" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "OAuth 登录 Codex" })).not.toBeInTheDocument());
-    expect(startCodexOAuth).toHaveBeenCalledWith({ method: "browser", batch_name: "OAuth batch" });
+    await userEvent.click(screen.getByRole("button", {name:"OAuth 登录 Grok"}));
+    await waitFor(()=>expect(JSON.parse((screen.getByLabelText("OAuth 凭证列表") as HTMLTextAreaElement).value)).toHaveLength(1));
     expect(importOfficialRouteCredentialsFromText).not.toHaveBeenCalled();
-    if (join) {
-      expect(moveRoutePoolGroupMembers).toHaveBeenCalledWith(expect.objectContaining({ platform: "codex", account_ids: ["oauth-account"] }));
-    } else {
-      expect(moveRoutePoolGroupMembers).not.toHaveBeenCalled();
-    }
-    await userEvent.click(screen.getByRole("button", { name: "新增账号" }));
-    expect(screen.getByLabelText("账号 JSON")).toHaveValue("user-owned-json");
+    expect(screen.getByRole("dialog",{name:"新增账号"})).toBeInTheDocument();
+    const text = (screen.getByLabelText("OAuth 凭证列表") as HTMLTextAreaElement).value;
+    await userEvent.click(screen.getByRole("button",{name:"保存账号"}));
+    await waitFor(()=>expect(importOfficialRouteCredentialsFromText).toHaveBeenCalledWith({text,batch_name:null}));
+    if (join) await waitFor(()=>expect(moveRoutePoolGroupMembers).toHaveBeenCalledWith(expect.objectContaining({platform:"codex"})));
+    else expect(moveRoutePoolGroupMembers).not.toHaveBeenCalled();
+  });
+
+  it("blocks saving and tab changes while authorization is pending", async () => {
+    vi.mocked(startSubscriptionOAuth).mockResolvedValue({session_id:"waiting",method:"browser",status:"waiting",authorization_url:null,user_code:null,expires_at:"2027-01-01T00:00:00Z",account:null,error:null});
+    vi.mocked(cancelSubscriptionOAuth).mockResolvedValue({session_id:"waiting",method:"browser",status:"cancelled",authorization_url:null,user_code:null,expires_at:"2027-01-01T00:00:00Z",account:null,error:null});
+    renderScreen(); await userEvent.click(await screen.findByRole("button",{name:"新增账号"}));
+    await userEvent.click(screen.getByRole("button",{name:"OAuth 导入"}));
+    await userEvent.click(screen.getByRole("button",{name:"OAuth 登录 Gemini"}));
+    expect(screen.getByRole("button",{name:"保存账号"})).toBeDisabled();
+    expect(screen.getByRole("button",{name:"批量导入"})).toBeDisabled();
+    await userEvent.click(screen.getByRole("button",{name:"取消授权"}));
+    await waitFor(()=>expect(screen.getByRole("button",{name:"批量导入"})).toBeEnabled());
   });
 
   it("imports official credentials from multiple file paths", async () => {

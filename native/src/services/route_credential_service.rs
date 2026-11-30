@@ -339,7 +339,7 @@ impl RouteCredentialService {
         let batch_id = if parsed.credentials.is_empty() {
             None
         } else {
-            ensure_required_batch(pool, input.batch_name).await?
+            ensure_optional_batch(pool, input.batch_name).await?
         };
         let mut imported = Vec::with_capacity(parsed.credentials.len());
 
@@ -401,7 +401,7 @@ impl RouteCredentialService {
         let batch_id = if parsed.credentials.is_empty() {
             None
         } else {
-            ensure_required_batch(pool, input.batch_name).await?
+            ensure_optional_batch(pool, input.batch_name).await?
         };
         let mut imported = Vec::with_capacity(parsed.credentials.len());
         for credential in parsed.credentials {
@@ -1113,7 +1113,7 @@ fn convert_copy_base_url(value: &str, target_dialect: ApiDialect) -> Result<Stri
     }
 }
 
-async fn ensure_required_batch(
+async fn ensure_optional_batch(
     pool: &SqlitePool,
     batch_name: Option<String>,
 ) -> Result<Option<String>, AppError> {
@@ -1121,12 +1121,7 @@ async fn ensure_required_batch(
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
     else {
-        return Err(AppError::Validation {
-            code: "validation.batch_name_required",
-            message: "Batch name is required".to_string(),
-            details: None,
-            recoverable: true,
-        });
+        return Ok(None);
     };
 
     let batch = BatchRepository::create(
@@ -2228,6 +2223,30 @@ mod tests {
             .secret_payload_json
             .contains("\"access_token\":\"at\""));
         assert!(parsed[0].config_json.contains("\"raw_type\":\"codex\""));
+    }
+
+    #[tokio::test]
+    async fn unnamed_official_text_and_files_import_without_creating_batches() {
+        let pool = crate::database::create_memory_pool().await.unwrap();
+        crate::database::run_migrations(&pool).await.unwrap();
+        let text = r#"{"type":"claude","access_token":"access-fixture"}"#;
+        for batch_name in [None, Some("  ".to_string())] {
+            let result = RouteCredentialService::import_official_text(&pool, ImportOfficialTextInput {
+                text: text.into(), batch_name,
+            }).await.expect("unnamed JSON import");
+            assert_eq!(result.imported.len(), 1);
+            assert!(result.imported[0].batch_id.is_none());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("credential.json");
+        std::fs::write(&file, text).unwrap();
+        let result = RouteCredentialService::import_official_files(&pool, ImportOfficialFilesInput {
+            file_paths: vec![file.to_string_lossy().into_owned()], batch_name: None,
+        }).await.expect("unnamed file import");
+        assert_eq!(result.imported.len(), 1);
+        assert!(result.imported[0].batch_id.is_none());
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM batches").fetch_one(&pool).await.unwrap();
+        assert_eq!(count, 0);
     }
 
     #[tokio::test]

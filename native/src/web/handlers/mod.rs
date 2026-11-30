@@ -73,6 +73,12 @@ pub async fn dispatch_command(
 ) -> Result<Value, ApiError> {
     match command {
         "health" => to_value(json!({ "ok": true })),
+        "start_subscription_oauth" => {
+            let mut input: crate::services::codex_oauth::StartCodexOAuthInput = parse_arg(&args, "input")?;
+            // This endpoint can only stage credentials, never create accounts.
+            input.prepare_only = true;
+            to_value(oauth_runtime().await.start(state.pool.clone(), input).await.map_err(to_error)?)
+        }
         "start_codex_oauth" => {
             let input = parse_arg(&args, "input")?;
             to_value(
@@ -83,7 +89,7 @@ pub async fn dispatch_command(
                     .map_err(to_error)?,
             )
         }
-        "get_codex_oauth_status" => {
+        "get_codex_oauth_status" | "get_subscription_oauth_status" => {
             let session_id = required_string_arg(&args, "session_id")?;
             to_value(
                 oauth_runtime()
@@ -93,7 +99,7 @@ pub async fn dispatch_command(
                     .map_err(to_error)?,
             )
         }
-        "cancel_codex_oauth" => {
+        "cancel_codex_oauth" | "cancel_subscription_oauth" => {
             let session_id = required_string_arg(&args, "session_id")?;
             to_value(
                 oauth_runtime()
@@ -619,6 +625,10 @@ pub async fn dispatch_command(
                     .await
                     .map_err(to_error)?,
             )
+        }
+        "prepare_subscription_login" => {
+            let vendor: SubscriptionVendor = parse_arg(&args, "vendor")?;
+            to_value(crate::core::subscription_login::prepare_subscription_login_core(vendor).await.map_err(to_error)?)
         }
         "detect_subscription_login" => {
             let vendor: SubscriptionVendor = parse_arg(&args, "vendor")?;
