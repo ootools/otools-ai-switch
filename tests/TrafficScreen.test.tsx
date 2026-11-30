@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../src/lib/i18n";
+import { TrafficSimulationAudio } from "../src/lib/trafficSimulationAudio";
 import { TrafficScreen } from "../src/screens/TrafficScreen";
 import type { ActiveProxyAttempt, ActiveProxyAttemptEvent, ActiveProxyAttemptSnapshot, ConfigWriteClientStatus, PlatformCapability, RoutePoolState, TrafficReplayEvent } from "../src/lib/api/types";
 import { getRouteProxyActiveAttempts, getRouteProxyPoolMemberIds, getRouteProxyStatus, getTrafficReplayEvents, listConfigWriteClients, listPlatformCapabilities, listRouteProxyAccountSummaries } from "../src/lib/api/client";
@@ -294,7 +295,7 @@ describe("TrafficScreen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Simulate traffic" }));
     expect(screen.getByRole("status")).toHaveTextContent("Simulation mode");
     expect(screen.queryByText("Simulated requests")).not.toBeInTheDocument();
-    expect(within(hub).getByText("Simulation mode").parentElement).toHaveTextContent("6");
+    expect(within(hub).getByText("Simulation mode").parentElement).toHaveTextContent("1");
     expect(within(hub).getByText("Online")).toBeInTheDocument();
   });
 
@@ -343,7 +344,7 @@ describe("TrafficScreen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Simulate traffic" }));
     expect(container.querySelector("[data-active-pair='zcode:account-0']")).toBeInTheDocument();
     await act(async () => { await vi.advanceTimersByTimeAsync(1800); });
-    expect(container.querySelector("[data-active-pair='zcode:account-1']")).toBeInTheDocument();
+    expect(container.querySelector("[data-active-pair='workbuddy:account-4']")).toBeInTheDocument();
     expect(container.querySelector("[data-active-pair='zcode:account-0']")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Stop simulation" }));
     expect(vi.getTimerCount()).toBe(idleTimers);
@@ -533,5 +534,216 @@ describe("TrafficScreen", () => {
     mount();
     expect(await screen.findByRole("alert")).toHaveTextContent("Native host unavailable");
     expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  });
+});
+
+
+describe("selectable balance simulation", () => {
+  function configure(account = "Account 6", initial = "999", amount = "99", rate = "3") {
+    fireEvent.click(screen.getByRole("button", { name: "Simulation settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Simulation settings" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Clear accounts" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: account }));
+    fireEvent.change(within(dialog).getByLabelText("Starting balance (USD)"), { target: { value: initial } });
+    fireEvent.change(within(dialog).getByLabelText("Minimum request amount (USD)"), { target: { value: amount } });
+    fireEvent.change(within(dialog).getByLabelText("Maximum request amount (USD)"), { target: { value: amount } });
+    fireEvent.change(within(dialog).getByLabelText("Requests per second"), { target: { value: rate } });
+    return dialog;
+  }
+
+  it("shares optional sound controls between settings and running simulation and silences on replay", async () => {
+    const unlock = vi.spyOn(TrafficSimulationAudio.prototype, "unlock").mockResolvedValue(true);
+    const play = vi.spyOn(TrafficSimulationAudio.prototype, "play").mockReturnValue(true);
+    const stop = vi.spyOn(TrafficSimulationAudio.prototype, "stop");
+    const mounted = mount();
+    try {
+      await screen.findByText("WorkBuddy");
+      const dialog = configure("Account 6", "999", "99", "0.5");
+      expect(within(dialog).getByRole("checkbox", { name: "Simulation sounds" })).not.toBeChecked();
+      fireEvent.change(within(dialog).getByLabelText("Sound style"), { target: { value: "duck" } });
+      fireEvent.change(within(dialog).getByLabelText("Sound volume"), { target: { value: "35" } });
+      await act(async () => { fireEvent.click(within(dialog).getByRole("checkbox", { name: "Simulation sounds" })); });
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Start simulation" })); });
+      expect(screen.getByRole("combobox", { name: "Sound style" })).toHaveValue("duck");
+      expect(screen.getByRole("slider", { name: "Sound volume" })).toHaveValue("35");
+      expect(play).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+      expect(play).toHaveBeenCalledWith("duck", 0.5);
+      fireEvent.click(screen.getByRole("button", { name: "Reset balances" }));
+      play.mockClear();
+      await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+      expect(play).toHaveBeenCalledOnce();
+      const before = stop.mock.calls.length;
+      fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+      expect(stop.mock.calls.length).toBeGreaterThan(before);
+      expect(screen.queryByRole("checkbox", { name: "Simulation sounds" })).not.toBeInTheDocument();
+    } finally { mounted.unmount(); unlock.mockRestore(); play.mockRestore(); stop.mockRestore(); }
+  });
+
+  it("routes only to checked accounts and settles amount popups with the displayed balance", async () => {
+    const { container } = mount();
+    await screen.findByText("WorkBuddy");
+    const dialog = configure("Account 6", "999", "99", "0.5");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start simulation" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(container.querySelector("[data-active-pair='zcode:account-6']")).toBeInTheDocument();
+    expect(container.querySelector("[data-active-pair='zcode:account-0']")).not.toBeInTheDocument();
+    expect(screen.getByTestId("traffic-simulation-request-amount")).toHaveTextContent(/−(?:US)?\$99\.00/);
+    const node = screen.getByRole("button", { name: "Account 6" });
+    expect(within(node).getByTestId("traffic-account-balance")).toHaveTextContent("$999.00");
+    expect(screen.queryByTestId("traffic-charge-animation")).not.toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+    expect(within(node).getByTestId("traffic-account-balance")).toHaveTextContent("$900.00");
+    expect(within(node).getByTestId("traffic-charge-animation")).toHaveTextContent(/−(?:US)?\$99\.00/);
+    expect(container.querySelectorAll(".traffic-dot")).toHaveLength(0);
+  });
+
+  it("drains 999 to red zero, stops charging, and resets the same selected run", async () => {
+    const { container } = mount();
+    await screen.findByText("WorkBuddy");
+    const dialog = configure("Account 6", "999", "99", "20");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const idleTimers = vi.getTimerCount();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start simulation" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2300); });
+    const node = screen.getByRole("button", { name: "Account 6" });
+    expect(node).toHaveClass("traffic-account-depleted");
+    expect(within(node).getByTestId("traffic-account-balance")).toHaveTextContent("$0.00");
+    expect(within(node).getByTestId("traffic-account-balance")).toHaveClass("traffic-balance-depleted");
+    expect(within(node).getByText(/−(?:US)?\$9\.00/)).toBeInTheDocument();
+    expect(screen.getByText("Selected balances depleted")).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(screen.queryByTestId("traffic-charge-animation")).not.toBeInTheDocument();
+    expect(container.querySelectorAll(".traffic-dot")).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(idleTimers);
+    fireEvent.click(screen.getByRole("button", { name: "Reset balances" }));
+    expect(node).not.toHaveClass("traffic-account-depleted");
+    expect(within(node).getByTestId("traffic-account-balance")).toHaveTextContent("$999.00");
+    expect(container.querySelectorAll("[data-active-pair]")).toHaveLength(1);
+    expect(screen.queryByTestId("traffic-charge-animation")).not.toBeInTheDocument();
+  });
+
+  it("disables start for empty selections and invalid settings, including after clearing a field", async () => {
+    mount();
+    await screen.findByText("WorkBuddy");
+    const dialog = configure();
+    const start = within(dialog).getByRole("button", { name: "Start simulation" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Clear accounts" }));
+    expect(start).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Account 1" }));
+    expect(start).toBeEnabled();
+    const amount = within(dialog).getByLabelText("Minimum request amount (USD)");
+    for (const value of ["", "-1", "0.001", "1000001"]) {
+      fireEvent.change(amount, { target: { value } });
+      expect(start).toBeDisabled();
+    }
+    fireEvent.change(amount, { target: { value: "0.30" } });
+    expect(start).toBeEnabled();
+  });
+
+  it("configures a random amount range and uses the packet amount for the matching charge and balance", async () => {
+    mount();
+    await screen.findByText("WorkBuddy");
+    const dialog = configure("Account 6", "999", "10", "0.5");
+    const max = within(dialog).getByLabelText("Maximum request amount (USD)");
+    const start = within(dialog).getByRole("button", { name: "Start simulation" });
+    fireEvent.change(max, { target: { value: "5" } });
+    expect(start).toBeDisabled();
+    fireEvent.change(max, { target: { value: "" } });
+    expect(start).toBeDisabled();
+    fireEvent.change(max, { target: { value: "20" } });
+    expect(start).toBeEnabled();
+    expect(dialog.querySelector("form")!.checkValidity()).toBe(true);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    fireEvent.click(start);
+    const packetAmount = screen.getByTestId("traffic-simulation-request-amount").textContent!;
+    const amount = Number(packetAmount.match(/(\d+\.\d{2})/)![1]);
+    expect(amount).toBeGreaterThanOrEqual(10);
+    expect(amount).toBeLessThanOrEqual(20);
+    await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+    const node = screen.getByRole("button", { name: "Account 6" });
+    expect(within(node).getByTestId("traffic-charge-animation")).toHaveTextContent(packetAmount);
+    expect(within(node).getByTestId("traffic-account-balance")).toHaveTextContent(`$${(999 - amount).toFixed(2)}`);
+  });
+
+  it("accepts fractional rates in both engine validation and native form validation", async () => {
+    mount();
+    await screen.findByText("WorkBuddy");
+    const dialog = configure("Account 6", "999", "99", "0.7");
+    for (const value of ["0.7", "1.25"]) {
+      fireEvent.change(within(dialog).getByLabelText("Requests per second"), { target: { value } });
+      expect(within(dialog).getByRole("button", { name: "Start simulation" })).toBeEnabled();
+      expect(dialog.querySelector("form")!.checkValidity()).toBe(true);
+    }
+  });
+
+  it("keeps every in-progress charge popup at high rates until its own expiry", async () => {
+    mount();
+    await screen.findByText("WorkBuddy");
+    const dialog = configure("Account 6", "999", "99", "20");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start simulation" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+    const firstPopup = screen.getByTestId("traffic-charge-animation");
+    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    expect(firstPopup).toBeInTheDocument();
+    expect(screen.getAllByTestId("traffic-charge-animation")).toHaveLength(4);
+  });
+
+  it("pauses logical time in a hidden tab without a catch-up burst", async () => {
+    mount();
+    await screen.findByText("WorkBuddy");
+    const dialog = configure("Account 6", "999", "99", "0.5");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start simulation" }));
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      const node = screen.getByRole("button", { name: "Account 6" });
+      expect(within(node).getByTestId("traffic-account-balance")).toHaveTextContent("$999.00");
+      visibility.mockReturnValue("visible");
+      await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+      expect(within(node).getByTestId("traffic-account-balance")).toHaveTextContent("$900.00");
+    } finally { visibility.mockRestore(); }
+  });
+
+  it("restores real balances and drops simulation charges on stop and replay", async () => {
+    const rows = await vi.mocked(listRouteProxyAccountSummaries)("codex");
+    vi.mocked(listRouteProxyAccountSummaries).mockResolvedValue(rows.map((a) => ({ ...a,
+      balance: { remaining: 42, unit: "CNY", unlimited: false } })));
+    const { container } = mount();
+    await screen.findByText("WorkBuddy");
+    const dialog = configure("Account 6", "999", "99", "0.5");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start simulation" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+    fireEvent.click(screen.getByRole("button", { name: "Stop simulation" }));
+    const node = screen.getByRole("button", { name: "Account 6" });
+    expect(within(node).getByTestId("traffic-account-balance")).toHaveTextContent("42.00 CNY");
+    expect(screen.queryByTestId("traffic-charge-animation")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Simulate traffic" }));
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    expect(container.querySelectorAll(".traffic-dot")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Reset balances" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("traffic-charge-animation")).not.toBeInTheDocument();
+  });
+
+  it("changes rate during a run without resetting funds and cleans up on unmount", async () => {
+    const mounted = mount();
+    await screen.findByText("WorkBuddy");
+    const dialog = configure("Account 6", "999", "99", "0.5");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const before = vi.getTimerCount();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start simulation" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+    const node = screen.getByRole("button", { name: "Account 6" });
+    fireEvent.change(screen.getByLabelText("Requests per second"), { target: { value: "20" } });
+    expect(within(node).getByTestId("traffic-account-balance")).toHaveTextContent("$900.00");
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+    expect(within(node).getByTestId("traffic-account-balance")).toHaveTextContent("$0.00");
+    mounted.unmount();
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(before);
   });
 });

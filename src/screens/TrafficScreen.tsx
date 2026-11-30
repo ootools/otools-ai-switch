@@ -1,9 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
-import { AlertTriangle, ArrowLeft, ArrowRightLeft, FlaskConical, HelpCircle, Network, Pause, Play, RefreshCw, Server } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRightLeft, FlaskConical, HelpCircle, Network, Pause, Play, RefreshCw, Server, SlidersHorizontal } from "lucide-react";
 import { AgentLogo } from "../components/brand/AgentLogo";
 import { AiSwitchLogo } from "../components/brand/AiSwitchLogo";
 import { TrafficDialog } from "../components/traffic/TrafficDialog";
+import { TrafficSimulationRate, TrafficSimulationSettings } from "../components/traffic/TrafficSimulationSettings";
+import { TrafficSimulationSoundControls } from "../components/traffic/TrafficSimulationSoundControls";
+import { TrafficSimulationPacket } from "../components/traffic/TrafficSimulationPacket";
 import {
   getRouteProxyPoolMemberIds, getRouteProxyStatus, getTrafficReplayEvents, listConfigWriteClients,
   listPlatformCapabilities, listRouteProxyAccountSummaries,
@@ -16,7 +19,7 @@ import { buildTrafficReplayCatalog, buildTrafficReplaySchedule, getRecordedCharg
 import { buildTrafficViewport, trafficRowLimit, type TrafficSelection } from "../lib/trafficLayout";
 import { useTrafficActivity } from "../lib/useTrafficActivity";
 import { useTrafficGeometry } from "../lib/useTrafficGeometry";
-import { buildTrafficSimulation } from "../lib/trafficSimulation";
+import { useTrafficSimulation } from "../lib/useTrafficSimulation";
 import "./TrafficScreen.css";
 
 async function loadTrafficCatalog(): Promise<TrafficCatalog & { warnings: string[] }> {
@@ -54,7 +57,7 @@ async function loadTrafficCatalog(): Promise<TrafficCatalog & { warnings: string
   return { clients: [...clients.values()], accounts: [...accounts.values()], account_summaries: summaries, warnings };
 }
 
-function TrafficAccountBalanceBadge({ balance }: { balance?: RouteProxyAccountBalance | null }) {
+function TrafficAccountBalanceBadge({ balance, depleted = false }: { balance?: RouteProxyAccountBalance | null; depleted?: boolean }) {
   const { t } = useI18n();
   if (!balance) return null;
   let amount: string;
@@ -67,7 +70,8 @@ function TrafficAccountBalanceBadge({ balance }: { balance?: RouteProxyAccountBa
     amount = unit === "USD" ? `$${value}` : `${value} ${unit}`;
   }
   const label = balance.unlimited ? t("traffic.unlimitedBalance") : t("traffic.balance", { amount });
-  return <span className="traffic-account-balance" data-testid="traffic-account-balance" title={label}>
+  return <span className={`traffic-account-balance ${depleted ? "traffic-balance-depleted" : ""}`} data-testid="traffic-account-balance"
+    title={depleted ? `${label} · ${t("traffic.simulationAccountDepleted")}` : label} aria-label={depleted ? `${label} · ${t("traffic.simulationAccountDepleted")}` : undefined}>
     {label}
   </span>;
 }
@@ -112,10 +116,12 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
   });
   const activity = useTrafficActivity();
   const [mode, setMode] = useState<TrafficMode>("live");
-  const [simulationFrame, setSimulationFrame] = useState<number | null>(null);
+  const demoAccountName = useMemo(() => (number: number) => t("traffic.demoAccount", { number }), [t]);
+  const simulationControl = useTrafficSimulation(catalog.data, demoAccountName);
   const [selection, setSelection] = useState<TrafficSelection>(null);
-  const [dialog, setDialog] = useState<"clients" | "accounts" | "help" | "error" | null>(null);
+  const [dialog, setDialog] = useState<"clients" | "accounts" | "help" | "error" | "simulation" | null>(null);
   const helpRef = useRef<HTMLButtonElement>(null);
+  const simulationSettingsRef = useRef<HTMLButtonElement>(null);
   const [boardHeight, setBoardHeight] = useState(0);
   const now = Date.now();
   const [replaySince, setReplaySince] = useState(() => localDateTimeInput(new Date(now - 60 * 60 * 1000)));
@@ -131,7 +137,8 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
   const seenLiveChargeKeys = useRef(new Set<string>());
   const chargeTimers = useRef(new Map<string, number>());
   const [chargeAnimations, setChargeAnimations] = useState<ChargeAnimation[]>([]);
-  const simulating = simulationFrame !== null && mode === "live";
+  const simulating = simulationControl.running && mode === "live";
+  const simulation = simulating ? simulationControl.display : null;
   const replayCatalog = useMemo(() => buildTrafficReplayCatalog(replayEvents ?? []), [replayEvents]);
   const replaySchedule = useMemo(() => buildTrafficReplaySchedule(replayEvents ?? [], replaySpeed), [replayEvents, replaySpeed]);
   const replayRangeValid = Number.isFinite(new Date(replaySince).getTime())
@@ -182,7 +189,7 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
     setSelection(null);
   };
   const enterReplayMode = () => {
-    setSimulationFrame(null);
+    simulationControl.stop();
     setReplayPlaying(false);
     setMode("replay");
     setSelection(null);
@@ -194,12 +201,11 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
   };
 
   useEffect(() => {
-    if (!simulating) return;
-    const interval = window.setInterval(() => {
-      if (document.visibilityState !== "hidden") setSimulationFrame((frame) => frame === null ? null : frame + 1);
-    }, 1800);
-    return () => window.clearInterval(interval);
-  }, [simulating]);
+    if (!simulating && mode === "live") return;
+    setChargeAnimations([]);
+    for (const timer of chargeTimers.current.values()) window.clearTimeout(timer);
+    chargeTimers.current.clear();
+  }, [simulating, mode]);
 
   useEffect(() => {
     if (!replayPlaying || mode !== "replay") return;
@@ -240,9 +246,6 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
     replayGeneration.current += 1;
   }, []);
 
-  const simulation = useMemo(() => simulationFrame === null || mode !== "live" ? null : buildTrafficSimulation(
-    catalog.data, simulationFrame, (number) => t("traffic.demoAccount", { number }),
-  ), [catalog.data, simulationFrame, mode, t]);
   const currentReplayEvent = replayIndex >= 0 ? replaySchedule[replayIndex]?.event ?? null : null;
   const activeAttempts = useMemo(() => mode === "replay"
     ? (currentReplayEvent ? [toReplayAttempt(currentReplayEvent)] : [])
@@ -253,7 +256,7 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
     ? simulation?.catalog ?? catalog.data ?? { clients: [], accounts: [] }
     : replayCatalog;
   const chargeCatalog = useMemo(() => {
-    if (mode !== "live" || chargeAnimations.length === 0) return modelCatalog;
+    if (mode !== "live" || simulating || chargeAnimations.length === 0) return modelCatalog;
     const accounts = new Map(modelCatalog.accounts.map((account) => [account.id, account]));
     for (const row of chargeAnimations) {
       if (!accounts.has(row.account_id)) accounts.set(row.account_id, {
@@ -262,9 +265,19 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
       });
     }
     return { ...modelCatalog, accounts: [...accounts.values()] };
-  }, [modelCatalog, chargeAnimations, mode]);
-  const model = useMemo(() => buildTrafficModel(chargeCatalog, activeAttempts),
-    [chargeCatalog, activeAttempts]);
+  }, [modelCatalog, chargeAnimations, mode, simulating]);
+  const simulationParticipants = simulating ? simulationControl.session?.accountIds : undefined;
+  const model = useMemo(() => {
+    const current = buildTrafficModel(chargeCatalog, activeAttempts);
+    if (!simulationParticipants) return current;
+    const order = new Map(chargeCatalog.accounts.map((account, index) => [account.id, index]));
+    const participants = new Set(simulationParticipants);
+    const allAccounts = [...current.all_accounts].sort((a, b) => Number(participants.has(b.id)) - Number(participants.has(a.id))
+      || (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+    const clientOrder = new Map(chargeCatalog.clients.map((client, index) => [client.client_key, index]));
+    return { ...current, all_accounts: allAccounts, accounts: allAccounts.slice(0, current.accounts.length),
+      clients: [...current.clients].sort((a, b) => (clientOrder.get(a.client_key) ?? 0) - (clientOrder.get(b.client_key) ?? 0)) };
+  }, [chargeCatalog, activeAttempts, simulationParticipants]);
   const ready = Boolean(status.data?.running && status.data.route_access_enabled !== false);
   const animated = mode === "replay" ? replayIndex >= 0 : simulating || (confirmed && ready);
   const selected = selection && (selection.kind === "client"
@@ -295,9 +308,9 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
     ? clientName(selected.key, model.clients.find((row) => row.client_key === selected.key)?.display_name ?? selected.key)
     : model.all_accounts.find((row) => row.id === selected?.key)?.display_name;
   const dialogTitle = dialog === "clients" ? t("traffic.clients") : dialog === "accounts" ? t("traffic.pool")
-    : dialog === "error" ? t("traffic.errorDetails") : t("traffic.help");
+    : dialog === "error" ? t("traffic.errorDetails") : dialog === "simulation" ? t("traffic.simulationSettings") : t("traffic.help");
 
-  return <section className={`traffic-screen ${mode === "replay" ? "traffic-screen-replay" : ""}`} aria-label={t("traffic.title")} data-traffic-mode={mode === "replay" ? "replay" : simulating ? "simulation" : "live"}
+  return <section className={`traffic-screen ${mode === "replay" ? "traffic-screen-replay" : simulating ? "traffic-screen-simulation" : ""}`} aria-label={t("traffic.title")} data-traffic-mode={mode === "replay" ? "replay" : simulating ? "simulation" : "live"}
     onKeyDown={(event) => { if (event.key === "Escape" && selected) { event.stopPropagation(); setSelection(null); } }}>
     <header className="traffic-heading">
       <div className="traffic-heading-copy"><Network size={17} aria-hidden="true" /><h1>{t(mode === "replay" ? "traffic.replayMode" : "traffic.title")}</h1>
@@ -310,9 +323,12 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
         <button type="button" aria-pressed={mode === "live"} onClick={enterLiveMode}>{t("traffic.liveMode")}</button>
         <button type="button" aria-pressed={mode === "replay"} onClick={enterReplayMode}>{t("traffic.replayMode")}</button>
         {mode === "live" && <button type="button" aria-pressed={simulating} className={simulating ? "traffic-simulation-active" : undefined}
-          onClick={() => { setSimulationFrame((frame) => frame === null ? 0 : null); setSelection(null); }} title={t("traffic.simulationHint")}>
+          onClick={() => { if (simulating) simulationControl.stop(); else simulationControl.start(); setSelection(null); }}
+          disabled={!simulating && !simulationControl.valid} title={t("traffic.simulationHint")}>
           <FlaskConical size={14} />{t(simulating ? "traffic.stopSimulation" : "traffic.simulate")}
         </button>}
+        {mode === "live" && <button ref={simulationSettingsRef} type="button" className="traffic-icon-button" aria-label={t("traffic.simulationSettings")}
+          title={t("traffic.simulationSettings")} onClick={() => setDialog("simulation")}><SlidersHorizontal size={15} /></button>}
         {mode === "live" && <button type="button" onClick={refresh} aria-label={t("traffic.refresh")} title={t("traffic.refresh")} className="traffic-icon-button">
           <RefreshCw size={15} className={catalog.isFetching ? "traffic-refreshing" : undefined} />
         </button>}
@@ -322,6 +338,14 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
         </button>}
       </div>
     </header>
+
+    {simulating && <div className="traffic-simulation-controls" aria-label={t("traffic.simulationControls")}>
+      <span>{t("traffic.simulationParticipants", { count: simulationControl.accountIds.length })}</span>
+      <TrafficSimulationRate value={simulationControl.draft.requestsPerSecond} onChange={(value) => simulationControl.changeDraft("requestsPerSecond", value)} />
+      <TrafficSimulationSoundControls audio={simulationControl.sound} />
+      <button type="button" onClick={simulationControl.reset}><RefreshCw size={12} />{t("traffic.simulationReset")}</button>
+      {simulationControl.depleted && <strong className="traffic-simulation-depleted">{t("traffic.simulationDepleted")}</strong>}
+    </div>}
 
     {mode === "replay" && <div className="traffic-replay-controls" aria-label={t("traffic.replayControls")}>
       <label>{t("traffic.replayStart")}<input type="datetime-local" aria-label={t("traffic.replayStart")} value={replaySince} onChange={changeReplayRange(setReplaySince)} /></label>
@@ -350,11 +374,18 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
       <svg className="traffic-links" viewBox={`0 0 ${geometry.width} ${geometry.height}`} aria-hidden="true">
         {view.clients.map((row) => geometry.clientPaths.has(row.client_key) && <path key={`idle-client:${row.client_key}`} className="traffic-idle-path" data-link-state="idle" d={geometry.clientPaths.get(row.client_key)} />)}
         {view.accounts.map((row) => geometry.accountPaths.has(row.id) && <path key={`idle-account:${row.id}`} className="traffic-idle-path" data-link-state="idle" d={geometry.accountPaths.get(row.id)} />)}
-        {animated && view.clients.map((row, index) => row.active_count > 0 && geometry.clientPaths.has(row.client_key)
+        {animated && !simulating && view.clients.map((row, index) => row.active_count > 0 && geometry.clientPaths.has(row.client_key)
           && <FlowPath key={`flow-client:${row.client_key}`} d={geometry.clientPaths.get(row.client_key)!} color={agentClientInfo(row.client_key).color} delay={-index * .23} muted={!related(row.client_key)} />)}
-        {animated && view.edges.map((edge, index) => geometry.accountPaths.has(edge.credential_id)
+        {animated && !simulating && view.edges.map((edge, index) => geometry.accountPaths.has(edge.credential_id)
           && <FlowPath key={JSON.stringify([edge.client_key, edge.credential_id])} d={geometry.accountPaths.get(edge.credential_id)!}
             color={agentClientInfo(edge.client_key).color} delay={-index * .29} pair={`${edge.client_key}:${edge.credential_id}`} muted={!related(edge.client_key, edge.credential_id)} />)}
+        {simulating && simulationControl.session?.pending.map((request) => {
+          const clientPath = geometry.clientPaths.get(request.client_key);
+          const accountPath = geometry.accountPaths.get(request.credential_id);
+          return clientPath && accountPath ? <TrafficSimulationPacket key={request.request_id} request={request}
+            elapsedMs={simulationControl.session!.elapsedMs} clientPath={clientPath} accountPath={accountPath}
+            color={agentClientInfo(request.client_key).color} muted={!related(request.client_key, request.credential_id)} amount={formatRecordedCharge(request.charge)} /> : null;
+        })}
       </svg>
 
       <div className="traffic-column traffic-client-column">
@@ -397,7 +428,7 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
             const color = edges[0] ? agentClientInfo(edges[0].client_key).color : "#64748b";
             return <button key={account.id} type="button" data-testid="traffic-account"
               ref={(node) => { if (node) geometry.accountRefs.current.set(account.id, node); else geometry.accountRefs.current.delete(account.id); }}
-              className={`traffic-node traffic-account ${animated && account.active_count > 0 ? "traffic-node-active" : ""} ${accountRelated(account.id) ? "" : "traffic-node-muted"}`}
+              className={`traffic-node traffic-account ${simulating && simulationControl.session?.balances[account.id] === 0 ? "traffic-account-depleted" : ""} ${animated && account.active_count > 0 ? "traffic-node-active" : ""} ${accountRelated(account.id) ? "" : "traffic-node-muted"}`}
               style={{ "--client-color": color } as CSSProperties} aria-label={account.display_name}
               aria-pressed={selected?.kind === "account" && selected.key === account.id} onClick={() => choose("account", account.id)}
               title={`${account.display_name} · P${account.route_priority} · ${confirmed ? t("traffic.concurrency", { count: account.active_count }) : t("traffic.syncing")} · ${account.max_concurrency > 0 ? account.max_concurrency : "∞"}`}>
@@ -407,8 +438,10 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
                   {modelName ?? t("traffic.unknownModel")}{count > 1 ? ` ×${count}` : ""}
                 </small>)}</span>}
               </span>
-              {mode !== "replay" && <TrafficAccountBalanceBadge balance={account.balance} />}
-              {mode === "live" && chargeAnimations.filter((row) => row.account_id === account.id).map((row, index) => <span key={row.key} className="traffic-charge-animation" data-testid="traffic-charge-animation" style={{ top: `${-9 - index * 15}px` }}>−{formatRecordedCharge(row.charge)}</span>)}
+              {mode !== "replay" && <TrafficAccountBalanceBadge balance={account.balance} depleted={simulating && simulationControl.session?.balances[account.id] === 0} />}
+              {mode === "live" && !simulating && chargeAnimations.filter((row) => row.account_id === account.id).map((row, index) => <span key={row.key} className="traffic-charge-animation" data-testid="traffic-charge-animation" style={{ top: `${-9 - index * 15}px` }}>−{formatRecordedCharge(row.charge)}</span>)}
+              {simulating && simulationControl.session?.charges.filter((row) => row.credential_id === account.id).map((row, index) => <span
+                key={row.request_id} className="traffic-charge-animation traffic-simulation-charge" data-testid="traffic-charge-animation" style={{ top: `calc(50% - ${6 + index % 3 * 10}px)` }}>−{formatRecordedCharge(row.charge)}</span>)}
               {mode === "replay" && currentReplayEvent && toReplayAttempt(currentReplayEvent).credential_id === account.id && getRecordedCharge(currentReplayEvent) && <span key={`replay:${currentReplayEvent.id}:${replayIndex}`} className="traffic-charge-animation" data-testid="traffic-charge-animation">−{formatRecordedCharge(getRecordedCharge(currentReplayEvent)!)}</span>}
               <span className="traffic-account-count"><strong>{confirmed ? account.active_count : "—"}</strong><small>{account.max_concurrency > 0 ? `/ ${account.max_concurrency}` : ""}</small></span>
               {edges.length > 0 && <span className="traffic-account-clients">{edges.map((edge) => <i key={edge.client_key} style={{ background: agentClientInfo(edge.client_key).color }} title={`${agentClientInfo(edge.client_key).label} × ${edge.count}`} />)}</span>}
@@ -426,14 +459,17 @@ export function TrafficScreen({ onBack }: { onBack?: () => void }) {
       <span><i className="traffic-legend-active" />{t(mode === "replay" ? "traffic.replayLegend" : simulating ? "traffic.simulatedLegend" : "traffic.legendActive")}</span>
     </div><span className="traffic-account-totals">{t("traffic.accountTotals", { shown: view.accounts.length, total: model.all_accounts.length })}</span></footer>
 
-    {dialog && <TrafficDialog title={dialogTitle} onClose={() => setDialog(null)} returnFocusRef={helpRef}>
-      {dialog === "help" ? <div className="traffic-help-copy"><p>{t("traffic.subtitle")}</p><p>{t("traffic.legacyHint")}</p><p>{t("traffic.hiddenExplanation")}</p><p>{t("traffic.readOnly")}</p><p>{t("traffic.simulationHint")}</p></div>
+    {dialog && <TrafficDialog title={dialogTitle} onClose={() => setDialog(null)} returnFocusRef={dialog === "simulation" ? simulationSettingsRef : helpRef}>
+      {dialog === "simulation" ? <TrafficSimulationSettings accounts={simulationControl.choices.accounts} selectedIds={simulationControl.accountIds}
+        draft={simulationControl.draft} sound={simulationControl.sound} running={simulating} valid={simulationControl.valid} onSelectionChange={simulationControl.setSelectedIds}
+        onChange={simulationControl.changeDraft} onStart={() => { simulationControl.start(); setSelection(null); setDialog(null); }} onStop={simulationControl.stop} />
+        : dialog === "help" ? <div className="traffic-help-copy"><p>{t("traffic.subtitle")}</p><p>{t("traffic.legacyHint")}</p><p>{t("traffic.hiddenExplanation")}</p><p>{t("traffic.readOnly")}</p><p>{t("traffic.simulationHint")}</p></div>
         : dialog === "error" ? <p className="traffic-error-details">{error}</p>
           : <><p className="traffic-overflow-hint">{t("traffic.hiddenExplanation")}</p><div className="traffic-overflow-list">
             {dialog === "clients" ? model.clients.map((client) => <button key={client.client_key} type="button" aria-label={clientName(client.client_key, client.display_name)} onClick={() => reveal("client", client.client_key)}>
               <AgentLogo clientKey={client.client_key} className="traffic-client-logo" /><strong>{clientName(client.client_key, client.display_name)}</strong><span>{confirmed ? client.active_count : "—"}</span>
             </button>) : model.all_accounts.map((account) => <button key={account.id} type="button" aria-label={account.display_name} onClick={() => reveal("account", account.id)}>
-              <Server size={16} /><strong>{account.display_name}</strong><TrafficAccountBalanceBadge balance={account.balance} /><small>P{account.route_priority}</small><span>{confirmed ? account.active_count : "—"}{account.max_concurrency > 0 ? ` / ${account.max_concurrency}` : ""}</span>
+              <Server size={16} /><strong>{account.display_name}</strong><TrafficAccountBalanceBadge balance={account.balance} depleted={simulating && simulationControl.session?.balances[account.id] === 0} /><small>P{account.route_priority}</small><span>{confirmed ? account.active_count : "—"}{account.max_concurrency > 0 ? ` / ${account.max_concurrency}` : ""}</span>
             </button>)}
           </div></>}
     </TrafficDialog>}
