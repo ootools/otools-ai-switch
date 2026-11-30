@@ -16,8 +16,8 @@
 //! re-serializing the whole document would silently strip all of that.
 
 use super::{
-    base_url_with_v1, existing_text, generated_invalid, invalid_existing_config, ClientModel,
-    RouteConfigInput, TargetAdapter, TargetInspection,
+    ClientModel, RouteConfigInput, TargetAdapter, TargetInspection, base_url_with_v1,
+    existing_text, generated_invalid, invalid_existing_config,
 };
 use crate::{error::AppError, models::platform::PlatformId};
 use serde_yaml::{Mapping, Value};

@@ -1,12 +1,12 @@
 use super::{
-    client_home, existing_text, generated_invalid, invalid_existing_config,
-    route_proxy_key_matches, ClientModel, RouteConfigInput, TargetAdapter, TargetInspection,
+    ClientModel, RouteConfigInput, TargetAdapter, TargetInspection, client_home, existing_text,
+    generated_invalid, invalid_existing_config, route_proxy_key_matches,
 };
 use crate::{
     error::AppError, models::platform::PlatformId,
     services::route_pool_model_mode::VENDOR_MODEL_TAG,
 };
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
 /// WorkBuddy's per-model custom provider store, shared with the standalone
@@ -354,7 +354,7 @@ impl TargetAdapter for WorkBuddyAdapter {
                                 path,
                                 "JSON",
                                 "root value must be an object or an array of models",
-                            ))
+                            ));
                         }
                     }
                 }
@@ -370,7 +370,7 @@ impl TargetAdapter for WorkBuddyAdapter {
                     path,
                     "JSON",
                     "models must be an array",
-                ))
+                ));
             }
         };
 
@@ -915,9 +915,11 @@ mod tests {
 
         // `models` present but not an array: overwriting would drop whatever the
         // user meant to put there.
-        assert!(codex_adapter()
-            .render(path, Some(br#"{"models": {}}"#), &input(&["gpt-5.6-sol"]))
-            .is_err());
+        assert!(
+            codex_adapter()
+                .render(path, Some(br#"{"models": {}}"#), &input(&["gpt-5.6-sol"]))
+                .is_err()
+        );
         assert_eq!(
             codex_adapter()
                 .inspect(path, Some(br#"{"models": {}}"#))

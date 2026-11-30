@@ -3931,7 +3931,8 @@ mod tests {
         assert_eq!(credential.quota_used, Some(1_177_205));
         assert_eq!(credential.quota_limit, Some(1_000_000));
         assert!(credential.quota_updated_at.is_some());
-        assert!(credential.reset_primary.is_some());
+        // A rolling window is not an upstream-provided reset instant.
+        assert!(credential.reset_primary.is_none());
     }
 
     #[tokio::test]

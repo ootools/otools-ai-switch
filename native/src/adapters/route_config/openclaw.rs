@@ -10,11 +10,11 @@
 //! they have with it.
 
 use super::{
-    base_url_with_v1, existing_text, generated_invalid, invalid_existing_config, ClientModel,
-    RouteConfigInput, TargetAdapter, TargetInspection,
+    ClientModel, RouteConfigInput, TargetAdapter, TargetInspection, base_url_with_v1,
+    existing_text, generated_invalid, invalid_existing_config,
 };
 use crate::{error::AppError, models::platform::PlatformId};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
 /// Record key of the provider entry we own, and the first half of every model

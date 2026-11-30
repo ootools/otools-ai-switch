@@ -412,28 +412,12 @@ fn quota_columns_from_config_json(config_json: &str) -> QuotaColumns {
     let primary_remain =
         json_i64(object.get("primary_remain")).or_else(|| json_i64(object.get("quota_remaining")));
     let weekly_remain = json_i64(object.get("weekly_remain"));
-    let reset_primary = json_string(object.get("reset_primary"))
-        .or_else(|| json_string(object.get("quota_updated_at")));
-    let reset_weekly = json_string(object.get("reset_weekly"));
+    let (reset_primary, reset_weekly, quota_updated_at) =
+        crate::services::official_quota::quota_timestamps(&value);
     // Dual-write legacy remaining from the primary window when present.
     let quota_remaining = json_i64(object.get("quota_remaining")).or(primary_remain);
     let quota_limit = json_i64(object.get("quota_limit"));
     let quota_used = json_i64(object.get("quota_used"));
-    let quota_updated_at = json_string(object.get("quota_updated_at")).or_else(|| {
-        // Prefer the latest known reset time for legacy "updated at" display.
-        match (&reset_primary, &reset_weekly) {
-            (Some(primary), Some(weekly)) => {
-                if primary.as_str() >= weekly.as_str() {
-                    Some(primary.clone())
-                } else {
-                    Some(weekly.clone())
-                }
-            }
-            (Some(primary), None) => Some(primary.clone()),
-            (None, Some(weekly)) => Some(weekly.clone()),
-            (None, None) => None,
-        }
-    });
 
     QuotaColumns {
         subscription_type,
@@ -454,14 +438,6 @@ fn json_i64(value: Option<&Value>) -> Option<i64> {
         Value::String(text) => text.trim().parse::<i64>().ok(),
         _ => None,
     }
-}
-
-fn json_string(value: Option<&Value>) -> Option<String> {
-    value
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-        .map(str::to_string)
 }
 
 async fn create_with_connection(
@@ -4577,10 +4553,7 @@ mod tests {
         assert_eq!(created.quota_remaining, Some(0));
         assert_eq!(created.quota_limit, Some(1_000_000));
         assert_eq!(created.quota_used, Some(1_177_205));
-        assert_eq!(
-            created.quota_updated_at.as_deref(),
-            Some("2026-07-28T00:00:00Z")
-        );
+        assert_eq!(created.quota_updated_at, None);
     }
 
     #[tokio::test]
@@ -5198,10 +5171,7 @@ mod tests {
         assert_eq!(quota.quota_remaining, Some(0));
         assert_eq!(quota.quota_limit, Some(1_000_000));
         assert_eq!(quota.quota_used, Some(1_177_205));
-        assert_eq!(
-            quota.quota_updated_at.as_deref(),
-            Some("2026-07-28T00:00:00Z")
-        );
+        assert_eq!(quota.quota_updated_at, None);
     }
 
     #[test]
@@ -5211,7 +5181,8 @@ mod tests {
         );
         assert_eq!(quota.primary_remain, Some(3));
         assert_eq!(quota.quota_remaining, Some(3));
-        assert_eq!(quota.reset_primary.as_deref(), Some("2026-07-22T00:00:00Z"));
+        assert_eq!(quota.reset_primary, None);
+        assert_eq!(quota.quota_updated_at.as_deref(), Some("2026-07-22T00:00:00Z"));
     }
 
     #[tokio::test]

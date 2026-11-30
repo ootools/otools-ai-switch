@@ -1,6 +1,6 @@
 use super::{
-    existing_text, generated_invalid, invalid_existing_config, ClientModel, RouteConfigInput,
-    RouteConfigPathContext, TargetAdapter, TargetInspection,
+    ClientModel, RouteConfigInput, RouteConfigPathContext, TargetAdapter, TargetInspection,
+    existing_text, generated_invalid, invalid_existing_config,
 };
 use crate::{error::AppError, models::platform::PlatformId};
 use serde_yaml::{Mapping, Value};
@@ -888,9 +888,11 @@ llm-pi-ai:
         let yaml = render(codex_adapter().as_ref(), Some(existing), &["gpt-5.6-sol"]);
         let provider = &yaml["llm-pi-ai"]["providers"]["renamed-entry"];
 
-        assert!(yaml["llm-pi-ai"]["providers"]
-            .get("ai-switch-codex")
-            .is_none());
+        assert!(
+            yaml["llm-pi-ai"]["providers"]
+                .get("ai-switch-codex")
+                .is_none()
+        );
         assert_eq!(provider["displayName"], "My Custom Name");
         assert_eq!(provider["baseURL"], "http://127.0.0.1:19527/v1");
     }

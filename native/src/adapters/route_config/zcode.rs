@@ -1,10 +1,10 @@
 use super::{
-    base_url_root, base_url_with_v1, client_home, existing_text, generated_invalid,
-    invalid_existing_config, route_proxy_key_matches, ClientModel, RouteConfigInput, TargetAdapter,
-    TargetInspection,
+    ClientModel, RouteConfigInput, TargetAdapter, TargetInspection, base_url_root,
+    base_url_with_v1, client_home, existing_text, generated_invalid, invalid_existing_config,
+    route_proxy_key_matches,
 };
 use crate::{error::AppError, models::platform::PlatformId};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
 /// ZCode 3.14 moved its provider registry out of `config.json` into a versioned
@@ -386,7 +386,7 @@ impl TargetAdapter for ZCodeAdapter {
                     path,
                     "JSON",
                     "manualProviderModelRules must be an array",
-                ))
+                ));
             }
         }
         let provider_model_rules = model_rules
@@ -619,9 +619,11 @@ mod tests {
         );
         // An empty control would be a lie, so a model with no efforts gets no
         // reasoning block at all.
-        assert!(flash["config"]["optionSpecs"]
-            .get("reasoningLevel")
-            .is_none());
+        assert!(
+            flash["config"]["optionSpecs"]
+                .get("reasoningLevel")
+                .is_none()
+        );
     }
 
     #[test]
@@ -637,12 +639,16 @@ mod tests {
             .expect("render");
         let json: Value = serde_json::from_slice(&bytes).expect("valid JSON");
         let rules = model_rules_for(&json, "ai-switch-codex");
-        assert!(rules[0]["config"]["properties"]
-            .get("contextWindow")
-            .is_none());
-        assert!(rules[0]["config"]["optionSpecs"]
-            .get("maxOutputTokens")
-            .is_none());
+        assert!(
+            rules[0]["config"]["properties"]
+                .get("contextWindow")
+                .is_none()
+        );
+        assert!(
+            rules[0]["config"]["optionSpecs"]
+                .get("maxOutputTokens")
+                .is_none()
+        );
         // Still listed, because a model-less provider cannot be picked at all.
         assert_eq!(
             codex_rule(&json)["config"]["personalModelIds"],
@@ -831,11 +837,13 @@ mod tests {
             entry["config"]["api"]["baseUrl"],
             "http://127.0.0.1:19527/v1"
         );
-        assert!(json["config"]["providerConfigRules"]["providerRules"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|rule| rule["providerId"] != "ai-switch-codex"));
+        assert!(
+            json["config"]["providerConfigRules"]["providerRules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|rule| rule["providerId"] != "ai-switch-codex")
+        );
     }
 
     #[test]
@@ -1076,9 +1084,11 @@ mod tests {
             codex_adapter().inspect(path, Some(b"[]")).file_status,
             "invalid"
         );
-        assert!(codex_adapter()
-            .render(path, Some(b"[]"), &input(&["gpt-5.6-sol"]))
-            .is_err());
+        assert!(
+            codex_adapter()
+                .render(path, Some(b"[]"), &input(&["gpt-5.6-sol"]))
+                .is_err()
+        );
         // So does an object whose `config` is not an object.
         let bad_config = br#"{"schemaVersion": 1, "config": []}"#;
         assert_eq!(

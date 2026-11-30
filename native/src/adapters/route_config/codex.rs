@@ -1,10 +1,10 @@
 use super::{
-    existing_text, generated_invalid, invalid_existing_config, RouteConfigInput, TargetAdapter,
-    TargetInspection,
+    RouteConfigInput, TargetAdapter, TargetInspection, existing_text, generated_invalid,
+    invalid_existing_config,
 };
 use crate::{error::AppError, models::platform::PlatformId};
 use std::path::{Path, PathBuf};
-use toml_edit::{value, Document, Item, Table};
+use toml_edit::{Document, Item, Table, value};
 
 pub(super) struct CodexAdapter;
 
@@ -247,7 +247,9 @@ fn require_chatgpt_login(config_path: &Path) -> Result<(), AppError> {
         }
         CodexLoginState::NotChatgpt { auth_mode } => Err(refuse(
             "config.codex_login_not_chatgpt",
-            format!("auth.json has no ChatGPT tokens (auth_mode = {auth_mode}); run `codex login` first"),
+            format!(
+                "auth.json has no ChatGPT tokens (auth_mode = {auth_mode}); run `codex login` first"
+            ),
         )),
     }
 }
@@ -360,7 +362,7 @@ fn base_last_path_segment(base_url: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{codex_route_proxy_base_url, CodexAdapter};
+    use super::{CodexAdapter, codex_route_proxy_base_url};
     use crate::adapters::route_config::{ClaudeEnvPlan, RouteConfigInput, TargetAdapter};
     use std::path::{Path, PathBuf};
     use toml_edit::Document;
@@ -633,7 +635,7 @@ http_headers = { X-Region = "cn-north" }
 
     #[test]
     fn login_state_probe_distinguishes_the_four_shapes() {
-        use super::{inspect_codex_login_state, CodexLoginState};
+        use super::{CodexLoginState, inspect_codex_login_state};
 
         let dir = tempfile::tempdir().expect("tempdir");
         let config_path = dir.path().join("config.toml");

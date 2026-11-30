@@ -156,9 +156,11 @@ mod tests {
         );
         merge(&mut config, &[]).unwrap();
         assert_eq!(config["modelPicker"]["options"], json!([edited]));
-        assert!(config["aiSwitch"]
-            .get("managedModelPickerOptions")
-            .is_none());
+        assert!(
+            config["aiSwitch"]
+                .get("managedModelPickerOptions")
+                .is_none()
+        );
     }
 
     #[test]
@@ -169,9 +171,11 @@ mod tests {
         });
         merge(&mut config, &[]).unwrap();
         assert!(config.get("modelPicker").is_none());
-        assert!(config["aiSwitch"]
-            .get("managedModelPickerOptions")
-            .is_none());
+        assert!(
+            config["aiSwitch"]
+                .get("managedModelPickerOptions")
+                .is_none()
+        );
     }
 
     #[test]

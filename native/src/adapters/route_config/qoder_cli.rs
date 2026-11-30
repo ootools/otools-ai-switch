@@ -1,9 +1,9 @@
 use super::{
-    existing_text, generated_invalid, invalid_existing_config, route_proxy_key_matches,
-    ClientModel, RouteConfigInput, TargetAdapter, TargetInspection,
+    ClientModel, RouteConfigInput, TargetAdapter, TargetInspection, existing_text,
+    generated_invalid, invalid_existing_config, route_proxy_key_matches,
 };
 use crate::{error::AppError, models::platform::PlatformId};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
 /// Qoder ships as two independent products with separate accounts, separate
@@ -597,12 +597,16 @@ mod tests {
         );
         // A model record may not carry `thinking` at its own level — the
         // validator treats it like `maxTokens` and rejects the whole model.
-        assert!(json["providers"]["ai-switch-codex"]["models"][0]
-            .get("thinking")
-            .is_none());
-        assert!(json["providers"]["ai-switch-codex"]
-            .get("thinking")
-            .is_none());
+        assert!(
+            json["providers"]["ai-switch-codex"]["models"][0]
+                .get("thinking")
+                .is_none()
+        );
+        assert!(
+            json["providers"]["ai-switch-codex"]
+                .get("thinking")
+                .is_none()
+        );
     }
 
     #[test]
@@ -927,21 +931,25 @@ mod tests {
         );
 
         // Qoder tolerates `//` comments; we refuse rather than strip them.
-        assert!(codex_adapter()
-            .render(
-                path,
-                Some(b"{\n  // keep my notes\n  \"providers\": {}\n}"),
-                &input(&["gpt-5.6-sol"])
-            )
-            .is_err());
+        assert!(
+            codex_adapter()
+                .render(
+                    path,
+                    Some(b"{\n  // keep my notes\n  \"providers\": {}\n}"),
+                    &input(&["gpt-5.6-sol"])
+                )
+                .is_err()
+        );
 
         assert_eq!(
             codex_adapter().inspect(path, Some(b"[]")).file_status,
             "invalid"
         );
-        assert!(codex_adapter()
-            .render(path, Some(b"[]"), &input(&["gpt-5.6-sol"]))
-            .is_err());
+        assert!(
+            codex_adapter()
+                .render(path, Some(b"[]"), &input(&["gpt-5.6-sol"]))
+                .is_err()
+        );
     }
 
     #[test]
