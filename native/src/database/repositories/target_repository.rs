@@ -12,6 +12,7 @@ impl TargetRepository {
             ("claude_code", "claude", "Claude Code"),
             ("codex", "codex", "Codex"),
             ("gemini_cli", "gemini", "Gemini CLI"),
+            ("gemini_cli_env", "gemini", "Gemini CLI environment"),
             ("grok", "grok", "Grok"),
             ("zcode_codex", "codex", "ZCode (Codex)"),
             ("zcode_claude", "claude", "ZCode (Claude)"),

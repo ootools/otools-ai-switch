@@ -72,7 +72,7 @@ import { OAuthImportPanel } from "../components/accounts/OAuthImportPanel";
 import { OAuthImportOwner } from "../lib/oauthImport";
 import { DirectModeDialog, rememberDirectModeNotice } from "../components/accounts/DirectModeDialog";
 import { AgentIcon } from "../components/brand/AgentIcon";
-import type { DirectModeStatus } from "../lib/api/types";
+import type { DirectModeStatus, DirectModeTarget } from "../lib/api/types";
 import { declaresCapability } from "../lib/imageCapability";
 import { FormTabs, type FormTab } from "../components/accounts/FormTabs";
 import { RouteCredentialExportDialog } from "../components/accounts/RouteCredentialExportDialog";
@@ -167,6 +167,7 @@ import {
   routeConfigWriteIsStale,
   writeRouteProxyConfigs,
   getClientDirectModes,
+  getClientDirectTargets,
   enableClientDirectMode,
   pluginPackListPresets,
   builtinPluginList,
@@ -3537,19 +3538,27 @@ export function AccountsScreen({
   const officialImportReason = capabilityReason(officialImportRule);
   const officialQuotaReason = capabilityReason(officialQuotaRule);
   const modelTestReason = capabilityReason(modelTestRule);
-  const directModeSupported = !mediaView && desktop && (activePlatform === "codex" || activePlatform === "claude");
+  const directModeSupported = !mediaView && desktop;
   const [pendingDirectCredential, setPendingDirectCredential] = useState<RouteCredential | null>(null);
   const [directModeMessage, setDirectModeMessage] = useState<string | null>(null);
   const [directModeError, setDirectModeError] = useState<string | null>(null);
   const directModesQuery = useQuery({
     queryKey: ["client-direct-modes"],
     queryFn: getClientDirectModes,
-    enabled: configWriteEnabled && (activePlatform === "codex" || activePlatform === "claude"),
+    enabled: configWriteEnabled && desktop,
     staleTime: 10_000,
     refetchOnWindowFocus: true,
   });
+  const directTargetsQuery = useQuery({
+    queryKey: ["client-direct-targets", pendingDirectCredential?.id],
+    queryFn: () => getClientDirectTargets(pendingDirectCredential!.id),
+    enabled: Boolean(pendingDirectCredential && desktop),
+    staleTime: 10_000,
+    refetchOnWindowFocus: false,
+  });
   const directModeMutation = useMutation({
-    mutationFn: (credentialId: string) => enableClientDirectMode(credentialId),
+    mutationFn: ({ credentialId, target }: { credentialId: string; target: DirectModeTarget }) =>
+      enableClientDirectMode(credentialId, target.client_key, target.platform),
     onMutate: () => { setDirectModeError(null); setDirectModeMessage(null); },
     onSuccess: (status) => {
       rememberDirectModeNotice();
@@ -3557,7 +3566,10 @@ export function AccountsScreen({
       queryClient.setQueryData<DirectModeStatus[]>(["client-direct-modes"], (current = []) => [
         ...current.filter((item) => item.client_key !== status.client_key), status,
       ]);
-      setDirectModeMessage(`已为 ${status.client_key === "codex" ? "Codex" : "Claude Code"} 启用直连模式，请重启该客户端。其他客户端保持不变。`);
+      const targetName = directTargetsQuery.data?.find((target) => target.client_key === status.client_key)?.client_name ?? status.client_key;
+      setDirectModeMessage(status.restart_required
+        ? `已为 ${targetName} 启用直连模式，请重启该客户端。其他客户端保持不变。`
+        : `已为 ${targetName} 启用直连模式；热加载配置后新会话生效。其他客户端保持不变。`);
       void queryClient.invalidateQueries({ queryKey: ["client-direct-modes"] });
       void queryClient.invalidateQueries({ queryKey: ["route-config-stale"] });
       void queryClient.invalidateQueries({ queryKey: ["config-write-clients"] });
@@ -3570,8 +3582,7 @@ export function AccountsScreen({
   });
   const requestDirectMode = (credential: RouteCredential) => {
     setDirectModeError(null);
-    if (hasAcceptedDirectModeNotice()) directModeMutation.mutate(credential.id);
-    else setPendingDirectCredential(credential);
+    setPendingDirectCredential(credential);
   };
   const [draftPoolIds, setDraftPoolIds] = useState<Set<string>>(() => new Set());
   const [selectedAccountIds, setSelectedAccountIds] = useState<Set<string>>(() => new Set());
@@ -8733,11 +8744,14 @@ export function AccountsScreen({
       {pendingDirectCredential ? (
         <DirectModeDialog
           accountName={pendingDirectCredential.display_name}
-          clientName={pendingDirectCredential.platform === "codex" ? "Codex" : "Claude Code"}
+          targets={directTargetsQuery.data ?? []}
+          targetsLoading={directTargetsQuery.isLoading}
+          targetsError={directTargetsQuery.error ? formatApiError(directTargetsQuery.error, "读取兼容客户端失败。") : null}
           loading={directModeMutation.isPending}
           error={directModeError}
           onClose={() => { if (!directModeMutation.isPending) setPendingDirectCredential(null); }}
-          onConfirm={() => directModeMutation.mutate(pendingDirectCredential.id)}
+          onRetryTargets={() => { void directTargetsQuery.refetch(); }}
+          onConfirm={(target) => directModeMutation.mutate({ credentialId: pendingDirectCredential.id, target })}
         />
       ) : null}
       {exportRequest ? (

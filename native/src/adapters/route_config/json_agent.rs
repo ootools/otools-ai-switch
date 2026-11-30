@@ -1,6 +1,6 @@
 use super::{
-    existing_text, generated_invalid, invalid_existing_config, RouteConfigInput, TargetAdapter,
-    TargetInspection,
+    RouteConfigInput, TargetAdapter, TargetInspection, existing_text, generated_invalid,
+    invalid_existing_config,
 };
 use crate::{
     error::AppError,
@@ -130,6 +130,14 @@ impl TargetAdapter for JsonAgentAdapter {
         self.platform
     }
 
+    fn companion_target_keys(&self) -> &'static [&'static str] {
+        if self.target_key == "gemini_cli" {
+            &["gemini_cli_env"]
+        } else {
+            &[]
+        }
+    }
+
     fn resolve_path(&self, home: &Path) -> PathBuf {
         home.join(self.config_dir).join("settings.json")
     }
@@ -160,6 +168,15 @@ impl TargetAdapter for JsonAgentAdapter {
         let root = config
             .as_object_mut()
             .ok_or_else(|| invalid_existing_config(path, "JSON", "root value must be an object"))?;
+
+        if self.target_key == "gemini_cli" {
+            let security = object_entry(root, "security", path)?;
+            let auth = object_entry(security, "auth", path)?;
+            auth.insert(
+                "selectedType".to_string(),
+                Value::String("gemini-api-key".to_string()),
+            );
+        }
 
         // Read the previously-managed key list before we rewrite aiSwitch, so a
         // key dropped from the global config can be removed from the file.
@@ -364,9 +381,11 @@ mod tests {
         // Left empty deliberately: guessing a credential env key would put a
         // value the CLI may not read into the user's environment. Fill these in
         // only once the real key is confirmed.
-        assert!(JsonAgentAdapter::gemini()
-            .platform_auth_token_keys
-            .is_empty());
+        assert!(
+            JsonAgentAdapter::gemini()
+                .platform_auth_token_keys
+                .is_empty()
+        );
         assert!(JsonAgentAdapter::grok().platform_auth_token_keys.is_empty());
     }
 

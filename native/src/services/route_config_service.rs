@@ -268,20 +268,21 @@ impl RouteConfigService {
         for adapter in adapters {
             let target_key = adapter.target_key();
             let client_key = adapter.client_key();
-            let request = ConfigWriteRequest {
-                adapter,
+            let input = RouteConfigInput {
+                base_url: base_url.to_string(),
+                route_proxy_key: route_proxy_key_for_client(&route_proxy_key, client_key),
+                route_proxy_key_aliases: aliases.clone(),
+                claude_env: claude_env.clone(),
+                client_models: client_models.clone(),
+                codex_keep_login_state,
+            };
+            let requests = adapters_for_write(adapter.clone())?.into_iter().map(|write_adapter| ConfigWriteRequest {
+                adapter: write_adapter,
                 home: home.to_path_buf(),
                 path_context: path_context.clone(),
-                input: RouteConfigInput {
-                    base_url: base_url.to_string(),
-                    route_proxy_key: route_proxy_key_for_client(&route_proxy_key, client_key),
-                    route_proxy_key_aliases: aliases.clone(),
-                    claude_env: claude_env.clone(),
-                    client_models: client_models.clone(),
-                    codex_keep_login_state,
-                },
-            };
-            match DirectModeService::write_route(paths, pool, runtime, request, false).await {
+                input: input.clone(),
+            }).collect();
+            match DirectModeService::write_route_group(paths, pool, runtime, requests, false).await {
                 Ok(group) => {
                     any_succeeded |= group.iter().any(|outcome| outcome.status == "succeeded");
                     outcomes.extend(group);
@@ -512,32 +513,21 @@ impl RouteConfigService {
         // an unrelated pool change.
         let codex_keep_login_state = Self::resolve_codex_keep_login_state(paths, platform).await;
 
-        for adapter in adapters {
-            if DirectModeService::has_direct(pool, adapter.client_key()).await? {
-                continue;
-            }
-            let path = adapter.resolve_path_with_context(home, &path_context);
-            let Ok(existing) = tokio::fs::read(&path).await else {
-                // A file we manage is gone; writing would recreate it.
-                return Ok(true);
-            };
-            let input = RouteConfigInput {
-                base_url: base_url.to_string(),
-                route_proxy_key: route_proxy_key_for_client(&route_proxy_key, adapter.client_key()),
-                route_proxy_key_aliases: aliases.clone(),
-                claude_env: claude_env.clone(),
-                client_models: client_models.clone(),
-                codex_keep_login_state,
-            };
-            // One client's render error must not hide another client's real drift.
-            let Ok(rendered) = adapter.render(&path, Some(&existing), &input) else {
-                continue;
-            };
-            // Compare parsed content, not bytes: `render` pretty-prints whatever
-            // it parsed, so a file the coordinator previously wrote compact would
-            // look "stale" forever on formatting alone.
-            if config_content_differs(&existing, &rendered) {
-                return Ok(true);
+        for primary in adapters {
+            for adapter in adapters_for_write(primary)? {
+                if DirectModeService::has_direct(pool, adapter.client_key()).await? { continue; }
+                let path = adapter.resolve_path_with_context(home, &path_context);
+                let Ok(existing) = tokio::fs::read(&path).await else { return Ok(true); };
+                let input = RouteConfigInput {
+                    base_url: base_url.to_string(),
+                    route_proxy_key: route_proxy_key_for_client(&route_proxy_key, adapter.client_key()),
+                    route_proxy_key_aliases: aliases.clone(),
+                    claude_env: claude_env.clone(),
+                    client_models: client_models.clone(),
+                    codex_keep_login_state,
+                };
+                let Ok(rendered) = adapter.render(&path, Some(&existing), &input) else { continue; };
+                if config_content_differs(&existing, &rendered) { return Ok(true); }
             }
         }
 
@@ -1347,6 +1337,19 @@ fn failed_client_outcome(target_key: &str, platform: &str, error: &AppError) -> 
         after_hash: None,
         error_code: Some(error.code().to_string()),
     }
+}
+
+fn adapters_for_write(primary: Arc<dyn TargetAdapter>) -> Result<Vec<Arc<dyn TargetAdapter>>, AppError> {
+    let registry = TargetAdapterRegistry::new();
+    let mut adapters = vec![primary.clone()];
+    for key in primary.companion_target_keys() {
+        let companion = registry.by_target_key(key).ok_or_else(|| AppError::Validation { code: "config.client_unavailable", message: "A required companion config adapter is unavailable".to_string(), details: Some(key.to_string()), recoverable: false })?;
+        if companion.client_key() != primary.client_key() || companion.platform() != primary.platform() {
+            return Err(AppError::Validation { code: "config.client_unavailable", message: "Companion config adapter does not belong to this client".to_string(), details: Some(key.to_string()), recoverable: false });
+        }
+        adapters.push(companion);
+    }
+    Ok(adapters)
 }
 
 fn route_config_adapter(

@@ -118,6 +118,33 @@ impl ConfigSnapshotRepository {
         })
     }
 
+    /// All successful write snapshots created by one grouped config operation.
+    /// The group id is shared by the primary file and any hidden companion
+    /// files (for example Gemini CLI settings.json and .env).
+    pub async fn successful_write_group(
+        pool: &SqlitePool,
+        operation_group_id: &str,
+    ) -> Result<Vec<ConfigSnapshotRecord>, AppError> {
+        sqlx::query_as::<_, ConfigSnapshotRecord>(
+            "SELECT id, target_app_id, platform, operation, operation_group_id,
+                    source_snapshot_id, path, before_hash, after_hash, backup_path,
+                    original_file_existed, metadata_json, status, error_code, created_at, updated_at
+             FROM config_snapshots
+             WHERE operation = 'write' AND status = 'succeeded' AND operation_group_id = ?
+             ORDER BY created_at ASC, rowid ASC",
+        )
+        .bind(operation_group_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|err| {
+            database_error(
+                "database.config_snapshot_group",
+                "Could not find grouped config snapshots",
+                err,
+            )
+        })
+    }
+
     pub async fn get(pool: &SqlitePool, id: &str) -> Result<ConfigSnapshotRecord, AppError> {
         sqlx::query_as::<_, ConfigSnapshotRecord>(
             "SELECT id, target_app_id, platform, operation, operation_group_id,

@@ -110,14 +110,29 @@ pub async fn dispatch_command(
             )
         }
         "get_codex_login_state" => codex_login_state(),
+        "get_client_direct_targets" => {
+            let credential_id = required_string_arg(&args, "credentialId")?;
+            to_value(
+                crate::services::direct_mode_service::DirectModeService::targets(
+                    &state.pool,
+                    &credential_id,
+                )
+                .await
+                .map_err(to_error)?,
+            )
+        }
         "enable_client_direct_mode" => {
             let credential_id = required_string_arg(&args, "credentialId")?;
+            let client_key = required_string_arg(&args, "clientKey")?;
+            let platform = required_string_arg(&args, "platform")?;
             to_value(
                 crate::services::direct_mode_service::DirectModeService::enable(
                     &state.paths,
                     &state.pool,
                     &state.config_writes,
                     &credential_id,
+                    &client_key,
+                    &platform,
                 )
                 .await
                 .map_err(to_error)?,

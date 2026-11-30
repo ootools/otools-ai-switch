@@ -2,6 +2,7 @@ mod claude_model_picker;
 mod client_home;
 mod codex;
 mod deepseek_harness;
+mod gemini_env;
 mod hermes;
 mod json_agent;
 mod openclaw;
@@ -11,7 +12,7 @@ mod workbuddy;
 mod zcode;
 
 pub(crate) use codex::codex_model_catalog_path;
-pub(crate) use codex::{inspect_codex_login_state, CodexLoginState};
+pub(crate) use codex::{CodexLoginState, inspect_codex_login_state};
 
 use crate::{
     error::AppError,
@@ -19,6 +20,8 @@ use crate::{
 };
 use codex::CodexAdapter;
 use deepseek_harness::DeepSeekHarnessAdapter;
+use gemini_env::GeminiEnvAdapter;
+pub(crate) use gemini_env::clear_managed_values as clear_gemini_env_values;
 use hermes::HermesAdapter;
 use json_agent::JsonAgentAdapter;
 use openclaw::OpenClawAdapter;
@@ -185,6 +188,10 @@ impl TargetInspection {
     }
 }
 
+pub(crate) fn clean_gemini_direct_env(existing: Option<&[u8]>) -> Result<Vec<u8>, AppError> {
+    gemini_env::clear_managed_values(existing)
+}
+
 pub trait TargetAdapter: Send + Sync {
     fn target_key(&self) -> &'static str;
     /// Client this adapter writes for. Distinct from `target_key`: one client
@@ -199,6 +206,12 @@ pub trait TargetAdapter: Send + Sync {
     /// its config because it cannot discover models itself.
     fn requires_client_models(&self) -> bool;
     fn platform(&self) -> PlatformId;
+    fn visible_in_setup(&self) -> bool {
+        true
+    }
+    fn companion_target_keys(&self) -> &'static [&'static str] {
+        &[]
+    }
     fn resolve_path(&self, home: &Path) -> PathBuf;
     fn resolve_path_with_context(&self, home: &Path, _paths: &RouteConfigPathContext) -> PathBuf {
         self.resolve_path(home)
@@ -224,6 +237,7 @@ impl TargetAdapterRegistry {
                 Arc::new(CodexAdapter),
                 Arc::new(JsonAgentAdapter::claude()),
                 Arc::new(JsonAgentAdapter::gemini()),
+                Arc::new(GeminiEnvAdapter),
                 Arc::new(JsonAgentAdapter::grok()),
                 Arc::new(ZCodeAdapter::codex()),
                 Arc::new(ZCodeAdapter::claude()),
@@ -270,7 +284,27 @@ impl TargetAdapterRegistry {
     pub fn clients_for_platform(&self, platform: PlatformId) -> Vec<ClientTargetDescriptor> {
         self.adapters
             .iter()
-            .filter(|adapter| adapter.platform() == platform)
+            .filter(|adapter| adapter.platform() == platform && adapter.visible_in_setup())
+            .map(|adapter| ClientTargetDescriptor {
+                client_key: adapter.client_key().to_string(),
+                display_name: adapter.client_display_name().to_string(),
+                native: adapter.native(),
+                restart_required: adapter.restart_required(),
+                requires_client_models: adapter.requires_client_models(),
+                target_key: adapter.target_key().to_string(),
+                platform: adapter.platform(),
+            })
+            .collect()
+    }
+
+    /// Direct-mode choices for a client protocol family. Companion config files
+    /// share their parent's `client_key`, so each actual app appears only once.
+    pub fn direct_clients_for_platform(&self, platform: PlatformId) -> Vec<ClientTargetDescriptor> {
+        let mut seen = std::collections::HashSet::new();
+        self.adapters
+            .iter()
+            .filter(|adapter| adapter.platform() == platform && adapter.visible_in_setup())
+            .filter(|adapter| seen.insert(adapter.client_key()))
             .map(|adapter| ClientTargetDescriptor {
                 client_key: adapter.client_key().to_string(),
                 display_name: adapter.client_display_name().to_string(),
@@ -438,9 +472,11 @@ mod tests {
             .render(Path::new("settings.json"), Some(&rendered), &input())
             .expect("render");
         let value: serde_json::Value = serde_json::from_slice(&rendered).expect("json");
-        assert!(value["env"]
-            .get("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
-            .is_none());
+        assert!(
+            value["env"]
+                .get("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+                .is_none()
+        );
     }
 
     #[test]
@@ -822,18 +858,34 @@ api_key = "legacy-key"
                 "duplicate target_key: {}",
                 adapter.target_key()
             );
-            assert!(
-                client_platform_pairs.insert((adapter.client_key(), adapter.platform())),
-                "duplicate (client_key, platform): {} {:?}",
-                adapter.client_key(),
-                adapter.platform()
-            );
+            if adapter.visible_in_setup() {
+                assert!(
+                    client_platform_pairs.insert((adapter.client_key(), adapter.platform())),
+                    "duplicate selectable (client_key, platform): {} {:?}",
+                    adapter.client_key(),
+                    adapter.platform()
+                );
+            }
             assert!(
                 !adapter.client_display_name().is_empty(),
                 "empty display name: {}",
                 adapter.target_key()
             );
         }
+    }
+
+    #[test]
+    fn direct_clients_deduplicate_companion_targets() {
+        let registry = TargetAdapterRegistry::new();
+        let gemini = registry.direct_clients_for_platform(PlatformId::Gemini);
+        assert_eq!(
+            gemini
+                .iter()
+                .map(|client| client.client_key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["gemini_cli"]
+        );
+        assert_eq!(gemini[0].target_key, "gemini_cli");
     }
 
     #[test]
@@ -857,12 +909,16 @@ api_key = "legacy-key"
 
         // Wrong platform for a real client key resolves to nothing rather than
         // silently writing the wrong file.
-        assert!(registry
-            .by_client_and_platform("codex", PlatformId::Claude)
-            .is_none());
-        assert!(registry
-            .by_client_and_platform("unknown", PlatformId::Codex)
-            .is_none());
+        assert!(
+            registry
+                .by_client_and_platform("codex", PlatformId::Claude)
+                .is_none()
+        );
+        assert!(
+            registry
+                .by_client_and_platform("unknown", PlatformId::Codex)
+                .is_none()
+        );
     }
 
     #[test]

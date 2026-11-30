@@ -1159,6 +1159,13 @@ export type ModelPriceConfig = {
   cache_write_per_mtok?: number | null;
 };
 
+export type RouteProxyModel = {
+  id: string;
+  object?: string;
+  created?: number;
+  owned_by?: string;
+};
+
 export type RouteProxyStatus = {
   running: boolean;
   /** True when compute-pool model routes are accepted. */
@@ -1793,6 +1800,14 @@ export interface CodexOAuthStatus {
   credential?: OAuthCredentialDraft | null;
   error: ApiError | null;
 }
+
+/** 可由当前账号直连的原生客户端；不携带任何登录凭据。 */
+export type DirectModeTarget = {
+  client_key: string;
+  client_name: string;
+  platform: string;
+  restart_required: boolean;
+};
 
 /** 原生客户端直连的配置状态；不携带登录凭据或备份内容。 */
 export type DirectModeStatus = {

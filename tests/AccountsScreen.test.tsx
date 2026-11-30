@@ -26,6 +26,7 @@ import {
   getRouteProxyKey,
   getRouteProxyStatus,
   getClientDirectModes,
+  getClientDirectTargets,
   enableClientDirectMode,
   getUsageOverview,
   getSettings,
@@ -122,6 +123,7 @@ vi.mock("../src/lib/api/client", () => ({
   getRouteProxyKey: vi.fn(),
   getRouteProxyStatus: vi.fn(),
   getClientDirectModes: vi.fn(),
+  getClientDirectTargets: vi.fn(),
   enableClientDirectMode: vi.fn(),
   getUsageOverview: vi.fn(),
   exportUsageCsv: vi.fn(),
@@ -847,6 +849,30 @@ describe("AccountsScreen", () => {
     expect(onOpenClientSetup).toHaveBeenCalledWith("codex", "codex");
   });
 
+  it("API 账号可以选择兼容原生客户端并提交对应目标", async () => {
+    vi.mocked(listRouteCredentials).mockResolvedValue([credentialsFixture[1]]);
+    vi.mocked(enableClientDirectMode).mockResolvedValue({
+      client_key: "opencode",
+      credential_id: "cred-api-1",
+      platform: "opencode",
+      credential_kind: "api",
+      status: "active",
+      updated_at: "2026-10-06T00:00:00Z",
+      restart_required: false,
+    });
+    vi.mocked(getClientDirectTargets).mockResolvedValue([
+      {client_key:"grok",client_name:"Grok",platform:"grok",restart_required:true},
+      {client_key:"opencode",client_name:"OpenCode",platform:"opencode",restart_required:false},
+    ]);
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "启用 API Account 的直连模式" }));
+    const dialog = await screen.findByRole("dialog", { name: "启用直连模式" });
+    const targetPicker = await within(dialog).findByRole("combobox", { name: "直连客户端" });
+    await userEvent.selectOptions(targetPicker, "opencode");
+    await userEvent.click(within(dialog).getByRole("button", { name: "确认启用直连" }));
+    await waitFor(() => expect(enableClientDirectMode).toHaveBeenCalledWith("cred-api-1", "opencode", "opencode"));
+  });
+
   it("直连失败不记确认状态也不显示直连中", async () => {
     vi.mocked(enableClientDirectMode).mockRejectedValue(new Error("凭据缺少 scopes"));
     renderScreen();
@@ -858,13 +884,16 @@ describe("AccountsScreen", () => {
     expect(screen.queryByRole("button", { name: /直连中，恢复算力池/ })).not.toBeInTheDocument();
   });
 
-  it("已确认说明的用户再次启用直连不重复弹窗", async () => {
+  it("已确认说明后官方账号仍显示其唯一原生客户端", async () => {
     localStorage.setItem("ai-switch:direct-mode-notice:v1","accepted");
     vi.mocked(enableClientDirectMode).mockResolvedValue({client_key:"codex",credential_id:"cred-official-1",platform:"codex",credential_kind:"official",status:"active",updated_at:"2026-10-06T00:00:00Z",restart_required:true});
     renderScreen();
     await userEvent.click(await screen.findByRole("button", { name: "启用 Team Account 的直连模式" }));
-    await waitFor(() => expect(enableClientDirectMode).toHaveBeenCalledWith("cred-official-1"));
-    expect(screen.queryByRole("dialog",{name:"启用直连模式"})).not.toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog", { name: "启用直连模式" });
+    expect(within(dialog).getByText("原生客户端：")).toHaveTextContent("Codex");
+    expect(within(dialog).queryByRole("combobox", { name: "直连客户端" })).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "确认启用直连" }));
+    await waitFor(() => expect(enableClientDirectMode).toHaveBeenCalledWith("cred-official-1", "codex", "codex"));
     expect(await screen.findByText(/已为 Codex 启用直连模式/)).toBeInTheDocument();
   });
 
@@ -881,6 +910,10 @@ describe("AccountsScreen", () => {
 
   beforeEach(() => {
     vi.mocked(getClientDirectModes).mockResolvedValue([]);
+    vi.mocked(getClientDirectTargets).mockResolvedValue([
+      {client_key:"codex",client_name:"Codex",platform:"codex",restart_required:true},
+    ]);
+    vi.mocked(getClientDirectTargets).mockClear();
     vi.mocked(enableClientDirectMode).mockReset();
     window.localStorage.clear();
     vi.mocked(isDesktop).mockReturnValue(true);

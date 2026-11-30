@@ -18,6 +18,7 @@ import type {
   ConfigWriteOutcome,
   ClaudeSlotPlan,
   DirectModeStatus,
+  DirectModeTarget,
   CopyRouteCredentialInput,
   CreateRoutePoolGroupInput,
   DeleteRoutePoolGroupInput,
@@ -59,6 +60,7 @@ import type {
   SetRoutePoolGroupMembersInput,
   UpdateRoutePoolGroupInput,
   RouteProxyLiveLogEntry,
+  RouteProxyModel,
   RouteProxyHttpsOperationOutcome,
   RouteProxyHttpsStatus,
   RouteProxyStatus,
@@ -447,6 +449,11 @@ export function stopRouteProxy(): Promise<RouteProxyStatus> {
 
 export function getRouteProxyStatus(): Promise<RouteProxyStatus> {
   return invoke("get_route_proxy_status");
+}
+
+/** Read the gateway's locally advertised model IDs without making an upstream request. */
+export function listRouteProxyModels(platform: string): Promise<RouteProxyModel[]> {
+  return invoke("list_route_proxy_models", { platform });
 }
 
 export function getRouteProxyKey(platform: string): Promise<string> {
@@ -986,6 +993,14 @@ export function getClientDirectModes(): Promise<DirectModeStatus[]> {
   return invoke("get_client_direct_modes");
 }
 
-export function enableClientDirectMode(credentialId: string): Promise<DirectModeStatus> {
-  return invoke("enable_client_direct_mode", { credentialId });
+export function getClientDirectTargets(credentialId: string): Promise<DirectModeTarget[]> {
+  return invoke("get_client_direct_targets", { credentialId });
+}
+
+export function enableClientDirectMode(
+  credentialId: string,
+  clientKey: string,
+  platform: string,
+): Promise<DirectModeStatus> {
+  return invoke("enable_client_direct_mode", { credentialId, clientKey, platform });
 }
