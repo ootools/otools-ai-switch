@@ -10,7 +10,12 @@ pub struct SemanticResponseFailure {
     pub message: String,
 }
 
-const CONTENT_REJECTION_CODES: &[&str] = &["sensitive_words_detected", "content-blocked"];
+const CONTENT_REJECTION_CODES: &[&str] = &[
+    "sensitive_words_detected",
+    "content-blocked",
+    "content_policy_violation",
+    "content_filter",
+];
 
 /// Whether the upstream explicitly rejected the request body by its content
 /// policy. Match the complete structured code only: the same phrase can appear

@@ -247,7 +247,7 @@ pub fn rules_for(config: &Value) -> Vec<FailureRule> {
 }
 
 /// Protocol constraints cannot be overridden by a broad custom retry rule.
-fn permanent(status: Option<u16>, f: Option<&SemanticResponseFailure>) -> bool {
+pub(super) fn permanent(status: Option<u16>, f: Option<&SemanticResponseFailure>) -> bool {
     use crate::services::response_failure_service::*;
     matches!(status, Some(401 | 403))
         || f.is_some_and(|f| {

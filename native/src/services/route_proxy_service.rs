@@ -1873,6 +1873,7 @@ async fn forward_request_in_generation(
                         None,
                         None,
                         None,
+                        &[],
                     );
                     retry_errors.push(format!("{}: {error}", selected.display_name));
                     continue;
@@ -1930,6 +1931,7 @@ async fn forward_request_in_generation(
                         None,
                         None,
                         None,
+                        &[],
                     );
                     retry_errors.push(format!("{}: {error}", credential.display_name));
                     continue;
@@ -2018,6 +2020,7 @@ async fn forward_request_in_generation(
                     None,
                     None,
                     None,
+                    &[],
                 );
                 retry_errors.push(format!("{}: {error}", credential.display_name));
                 continue;
@@ -2139,6 +2142,7 @@ async fn forward_request_in_generation(
                     None,
                     None,
                     None,
+                    &[],
                 );
                 if should_retry_same_credential {
                     wait_for_class_retry(failure_policy, failure_class).await;
@@ -2264,6 +2268,7 @@ async fn forward_request_in_generation(
                 observer,
                 audio_raw_preview: Some(raw.into_iter().take(LIVE_LOG_RAW_PREVIEW_LIMIT).collect()),
                 quota_failure_recorded: false,
+                recovery_notes: Vec::new(),
                 client_headers: outbound_headers.clone(),
                 upstream_query: upstream_query.clone(),
                 mask_records: mask_records.clone(),
@@ -2636,6 +2641,7 @@ async fn forward_request_in_generation(
                 observer: StreamObserver::new(LIVE_LOG_RAW_PREVIEW_LIMIT, streaming_request),
                 audio_raw_preview: None,
                 quota_failure_recorded: false,
+                recovery_notes: Vec::new(),
                 client_headers: outbound_headers.clone(),
                 upstream_query: upstream_query.clone(),
                 mask_records: mask_records.clone(),
@@ -2724,6 +2730,7 @@ async fn forward_request_in_generation(
                     None,
                     None,
                     None,
+                    &[],
                 );
                 if should_retry_same_credential {
                     wait_for_class_retry(failure_policy, failure_class).await;
@@ -2851,6 +2858,7 @@ async fn forward_request_in_generation(
                         Some(&raw_upstream_bytes),
                         None,
                         None,
+                        &[],
                     );
                     retry_errors.push(error_message);
                     continue;
@@ -3023,6 +3031,7 @@ async fn forward_request_in_generation(
             Some(&raw_upstream_bytes),
             Some(response_bytes.as_ref()),
             None,
+            &[],
         );
 
         let next_index = (credential_index + 1) % credentials.len();
@@ -3734,6 +3743,7 @@ fn emit_live_log(
     upstream_response: Option<&[u8]>,
     final_response: Option<&[u8]>,
     upstream_reasoning_deltas: Option<usize>,
+    recovery_notes: &[String],
 ) {
     let client_request = redact_verbose_request_fields(client_request);
     let upstream_request = redact_verbose_request_fields(upstream_request);
@@ -3741,7 +3751,8 @@ fn emit_live_log(
     let (client_request, t1) = stage_preview(client_request.as_deref());
     let (upstream_request, t2) = stage_preview(upstream_request.as_deref());
     let (upstream_response, t3) = stage_preview(upstream_response.as_deref());
-    let notes = diagnostic_notes(success, bridge, client_request.as_deref(), final_response);
+    let mut notes = diagnostic_notes(success, bridge, client_request.as_deref(), final_response);
+    notes.extend_from_slice(recovery_notes);
     let final_response = redact_verbose_response_fields(final_response);
     let (final_response, t4) = stage_preview(final_response.as_deref());
     state.live_log.record(RouteProxyLiveLogEntry {
@@ -4486,6 +4497,7 @@ async fn handle_stream_prime_failure(
         context.response_body,
         context.response_body,
         None,
+        &[],
     );
     // A request-body verdict is terminal for the whole request: every account
     // rejects the same bytes, so walking the pool would burn it down to an
@@ -4614,6 +4626,8 @@ struct StreamCompletion {
     audio_raw_preview: Option<Vec<u8>>,
     /// 强额度错误已单独记录，结账时不能再用普通断流覆盖其原因或清回正常。
     quota_failure_recorded: bool,
+    /// Bounded metadata-only recovery history, independent of response previews.
+    recovery_notes: Vec<String>,
     /// 客户端原始请求头。聚合模式换账号续写时，用它重新构造上游请求。
     client_headers: HeaderMap,
     /// 原请求的 query（如 `beta=true`）；重建续写 URL 需要。
@@ -4621,6 +4635,28 @@ struct StreamCompletion {
     /// Placeholders used on this request, for restoring the streamed reply.
     mask_records: Option<std::sync::Arc<crate::services::privacy_mask_service::MaskRecords>>,
     _activity_lease: RouteCredentialActivityLease,
+}
+
+/// Static messages and numeric metadata only; retain the start and latest outcome.
+fn record_stream_recovery_note(
+    notes: &mut Vec<String>,
+    round: u32,
+    code: &'static str,
+    message: &'static str,
+    status: Option<u16>,
+) {
+    let mut note = format!("流式恢复 [{code}] 第 {round} 轮：{message}");
+    if let Some(status) = status {
+        note.push_str(&format!("（HTTP {status}）"));
+    }
+    if notes.last() == Some(&note) {
+        return;
+    }
+    if notes.len() >= 32 {
+        *notes.last_mut().expect("nonempty bounded notes") = note;
+    } else {
+        notes.push(note);
+    }
 }
 
 impl StreamCompletion {
@@ -4690,6 +4726,7 @@ impl StreamCompletion {
             observer,
             audio_raw_preview,
             quota_failure_recorded,
+            recovery_notes,
             client_headers: _client_headers,
             upstream_query: _upstream_query,
             mask_records: _mask_records,
@@ -4786,6 +4823,7 @@ impl StreamCompletion {
             // watched every frame of the upstream stream, so a zero here is a
             // statement about the upstream rather than a gap in the log.
             Some(outcome.reasoning_deltas),
+            &recovery_notes,
         );
 
         if quota_failure_recorded
@@ -5163,6 +5201,37 @@ struct StreamPump {
 }
 
 impl StreamPump {
+    fn note_recovery(&mut self, code: &'static str, message: &'static str) {
+        if let Some(completion) = self.guard.completion.as_mut() {
+            record_stream_recovery_note(
+                &mut completion.recovery_notes,
+                self.rounds,
+                code,
+                message,
+                None,
+            );
+        }
+    }
+
+    fn stop_recovery(&mut self, code: &'static str, message: &'static str) -> bool {
+        self.note_recovery(code, message);
+        false
+    }
+
+    /// A request that failed before connecting still belongs to the attempted round.
+    fn stop_recovery_attempt(&mut self, code: &'static str, message: &'static str) -> bool {
+        if let Some(completion) = self.guard.completion.as_mut() {
+            record_stream_recovery_note(
+                &mut completion.recovery_notes,
+                self.rounds + 1,
+                code,
+                message,
+                None,
+            );
+        }
+        false
+    }
+
     fn transform_client_event(&self, block: &str) -> String {
         let Some(completion) = self.guard.completion.as_ref() else {
             return block.into();
@@ -5339,6 +5408,9 @@ impl StreamPump {
         match self.guard.completion.as_ref() {
             // 已经结账了：别再来一轮。
             None => true,
+            // A failed frame may mention `response.completed` in its error text.
+            // That substring is not evidence that this response completed.
+            Some(completion) if completion.observer.has_semantic_failure() => false,
             Some(completion) => {
                 if self.continuing {
                     completion.observer.continuation_saw_terminal()
@@ -5406,6 +5478,9 @@ impl StreamPump {
     /// 循环顶部继续 poll；`false` 表示这轮不续写，按既有断流路径收尾。
     async fn try_continue(&mut self) -> bool {
         if self.ended_with_terminal() {
+            if self.rounds > 0 {
+                self.note_recovery("completed", "续接流已正常结束");
+            }
             return false;
         }
         // 原先任何语义失败都直接否决续写：额度、内容审核、上下文超长这类
@@ -5421,7 +5496,19 @@ impl StreamPump {
             .is_some_and(|completion| completion.observer.has_semantic_failure())
             && salvage.is_none()
         {
-            return false;
+            let completion = self.guard.completion.as_ref().expect("checked completion");
+            if crate::services::failure_rules::permanent(
+                Some(self.current_status),
+                completion.observer.failure(),
+            ) || completion.quota_failure_recorded
+            {
+                return self
+                    .stop_recovery("terminal_failure", "明确的账号或请求错误，不允许自动恢复");
+            }
+            if !self.salvage_enabled {
+                return self.stop_recovery("salvage_disabled", "流内明确报错续接已关闭");
+            }
+            return self.stop_recovery("rule_declined", "流内错误未获恢复规则允许，保留原错误");
         }
         match &self.stage {
             StreamStage::Primary(Some(transform)) if !transform.can_continue() => {
@@ -5431,14 +5518,22 @@ impl StreamPump {
                 // 旧桥不再处理任何后续字节，它的状态不该否决换流。
                 // 只有「跨轮沿用同一个 bridge 实例」的 Chat 桥还必须受约束。
                 if salvage.is_none() || transform.is_chat_bridge() {
-                    return false;
+                    return self.stop_recovery(
+                        "bridge_not_resumable",
+                        "协议桥已有不可安全重放的工具或加密推理状态",
+                    );
                 }
             }
-            StreamStage::Resume(resume) if !resume.rewriter.can_continue() => return false,
+            StreamStage::Resume(resume) if !resume.rewriter.can_continue() => {
+                return self.stop_recovery("bridge_not_resumable", "续接流已有不可安全重放的状态");
+            }
             _ => {}
         }
         if self.can_synthesize_primary() {
-            return false;
+            return self.stop_recovery(
+                "completion_synthesized",
+                "内容已完整，只补齐结束事件，无需重新请求",
+            );
         }
         // 先把施工图与重建请求所需的事实从 completion 里取出，借用随即结束。
         let Some((
@@ -5452,7 +5547,7 @@ impl StreamPump {
             failover_enabled,
             policy,
         )) = ({
-            let Some(completion) = self.guard.completion.as_ref() else {
+            let Some(completion) = self.guard.completion.as_mut() else {
                 return false;
             };
             // 续写开关与预算属于断流的那个账号：它决定「要不要续写、最多续几轮」。
@@ -5465,30 +5560,64 @@ impl StreamPump {
                 &completion.credential.config_json,
             );
             // 已输出内容之后的延续，因此借同一个按类别预算和专用间隔。
-            let (allowed, max_rounds) = match salvage {
+            let (enabled, max_rounds) = match salvage {
                 Some(class) => (policy.stream_salvage_enabled, policy.retry_limit_for(class)),
-                None => (
-                    policy.stream_continue_enabled
-                        && crate::services::failure_rules::configured_decision(
-                            &pipeline, "stream", None, None, true,
-                        )
-                        .is_some_and(|d| d.action == "retry"),
-                    policy.stream_continue_max,
-                ),
+                None => (policy.stream_continue_enabled, policy.stream_continue_max),
+            };
+            let skip = if !enabled {
+                Some(("continuation_disabled", "连接提前断开续接已关闭"))
+            } else if salvage.is_none()
+                && !crate::services::failure_rules::configured_decision(
+                    &pipeline, "stream", None, None, true,
+                )
+                .is_some_and(|d| d.action == "retry")
+            {
+                Some(("rule_declined", "断流未获恢复规则允许"))
+            } else if self.rounds >= max_rounds {
+                Some(("round_limit", "续接轮数已达上限"))
+            } else if policy.retry_elapsed_exceeded(completion.request_start.elapsed()) {
+                Some(("elapsed_limit", "整次请求已达恢复总时限"))
+            } else {
+                None
             };
             // 整次请求的总时长上限也要管住流内救回：允许 100 轮续写但用户
             // 只想最多等 60 秒时，不能靠续写把这个封顶绕过去。
-            if !allowed
-                || self.rounds >= max_rounds
-                || policy.retry_elapsed_exceeded(completion.request_start.elapsed())
-            {
+            if let Some((code, message)) = skip {
+                record_stream_recovery_note(
+                    &mut completion.recovery_notes,
+                    self.rounds,
+                    code,
+                    message,
+                    None,
+                );
                 return false;
             }
-            plan_continuation(
-                &completion.client_request,
-                completion.observer.continuation(),
-            )
-            .map(|mut plan| {
+            let continuation = completion.observer.continuation();
+            let plan = plan_continuation(&completion.client_request, continuation);
+            if plan.is_none() {
+                let (code, message) = if continuation.text_truncated {
+                    ("partial_text_limit", "已输出正文超出续接内存上限")
+                } else if continuation.open_item.as_ref().is_some_and(|item| {
+                    item.kind == crate::services::route_proxy_stream::OpenItemKind::Reasoning
+                        && item.encrypted
+                }) {
+                    ("encrypted_reasoning", "加密推理尚未完成，不能安全续接")
+                } else if continuation.response_id.is_none() {
+                    ("no_response_id", "尚未收到可用的响应标识")
+                } else if continuation.partial_text.is_empty() && continuation.open_item.is_none() {
+                    ("no_partial_output", "只有开流事件，尚无可续正文或工具调用")
+                } else {
+                    ("request_unrebuildable", "原请求无法构造安全的续接请求")
+                };
+                record_stream_recovery_note(
+                    &mut completion.recovery_notes,
+                    self.rounds,
+                    code,
+                    message,
+                    None,
+                );
+            }
+            plan.map(|mut plan| {
                 plan.next_output_index = plan
                     .next_output_index
                     .max(completion.observer.next_output_index());
@@ -5526,7 +5655,7 @@ impl StreamPump {
             )
             .await
             else {
-                return false;
+                return self.stop_recovery("no_candidate", "没有可用且符合授权范围的续接账号");
             };
             let resume_attempt = self
                 .guard
@@ -5557,7 +5686,7 @@ impl StreamPump {
                 Ok(built) => built,
                 Err(error) => {
                     eprintln!("[route-continuation] 重建上游请求失败: {error}");
-                    return false;
+                    return self.stop_recovery("request_build_failed", "无法重建续接上游请求");
                 }
             };
             let expected_bridge = match &self.stage {
@@ -5567,14 +5696,18 @@ impl StreamPump {
                 _ => Some(ProtocolBridgeKind::ResponsesToResponses),
             };
             if built.bridge_kind != expected_bridge || credential.kind != "api" {
-                return false;
+                return self.stop_recovery(
+                    "incompatible_upstream",
+                    "候选账号的协议或类型不支持此次续接",
+                );
             }
             let default_client =
                 match build_outbound_http_client_with_timeouts(state.upstream_timeouts) {
                     Ok(client) => client,
                     Err(error) => {
                         eprintln!("[route-continuation] 构造 HTTP 客户端失败: {error}");
-                        return false;
+                        return self
+                            .stop_recovery("http_client_failed", "无法构造续接 HTTP 客户端");
                     }
                 };
             let client =
@@ -5582,7 +5715,7 @@ impl StreamPump {
                     Ok(client) => client,
                     Err(error) => {
                         eprintln!("[route-continuation] 构造账号代理客户端失败: {error}");
-                        return false;
+                        return self.stop_recovery("proxy_config_failed", "无法构造账号代理客户端");
                     }
                 };
             let resume_bridge = IncrementalResponseBridge::new(
@@ -5644,7 +5777,16 @@ impl StreamPump {
                 .is_some_and(|completion| completion.activity_request_id.is_some())
                 && active_attempt.is_none()
             {
-                return false;
+                return self.stop_recovery("gateway_stopped", "网关已停止或请求已取消，未发送续接");
+            }
+            if let Some(completion) = self.guard.completion.as_mut() {
+                record_stream_recovery_note(
+                    &mut completion.recovery_notes,
+                    self.rounds + 1,
+                    "request_started",
+                    "开始发送续接请求",
+                    None,
+                );
             }
             let response = match client
                 .post(&built.target_url)
@@ -5656,7 +5798,8 @@ impl StreamPump {
                 Ok(response) => response,
                 Err(error) => {
                     eprintln!("[route-continuation] 续写请求发送失败: {error}");
-                    return false;
+                    return self
+                        .stop_recovery_attempt("request_failed", "续接请求未能取得上游响应");
                 }
             };
             let status = response.status().as_u16();
@@ -5676,6 +5819,15 @@ impl StreamPump {
                     .await
                 {
                     continue 'candidates;
+                }
+                if let Some(completion) = self.guard.completion.as_mut() {
+                    record_stream_recovery_note(
+                        &mut completion.recovery_notes,
+                        self.rounds + 1,
+                        "http_error",
+                        "续接上游返回非成功状态，保留原错误",
+                        Some(status),
+                    );
                 }
                 return false;
             }
@@ -5703,7 +5855,10 @@ impl StreamPump {
                             {
                                 continue 'candidates;
                             }
-                            return false;
+                            return self.stop_recovery_attempt(
+                                "terminal_failure",
+                                "续接账号明确额度不足，停止恢复",
+                            );
                         }
                         if sse_payload_started(&prefix)
                             || prefix.len() >= STREAM_PRIME_HOLDBACK_LIMIT
@@ -5711,8 +5866,25 @@ impl StreamPump {
                             break;
                         }
                     }
-                    _ => return false,
+                    Some(Err(_)) => {
+                        return self.stop_recovery_attempt("read_failed", "读取续接响应首帧失败")
+                    }
+                    None => {
+                        return self.stop_recovery_attempt(
+                            "empty_stream",
+                            "续接响应未返回有效数据帧即结束",
+                        )
+                    }
                 }
+            }
+            if let Some(completion) = self.guard.completion.as_mut() {
+                record_stream_recovery_note(
+                    &mut completion.recovery_notes,
+                    self.rounds + 1,
+                    "connected",
+                    "已取得续接响应并接回原响应",
+                    Some(status),
+                );
             }
             let stream: std::pin::Pin<
                 Box<dyn futures_util::Stream<Item = reqwest::Result<axum::body::Bytes>> + Send>,
@@ -6312,6 +6484,17 @@ impl Drop for StreamCompletionGuard {
             return;
         };
         drop(completion.active_attempt.take());
+        let (code, message) = if completion.state.access_scope.is_none()
+            && completion.state.active_attempts.generation() != completion.activity_generation
+        {
+            ("gateway_stopped", "网关已停止，流被取消，未继续恢复")
+        } else {
+            (
+                "downstream_disconnected",
+                "客户端取消或下游响应体被提前丢弃，未继续恢复",
+            )
+        };
+        record_stream_recovery_note(&mut completion.recovery_notes, 0, code, message, None);
         if completion.audio_raw_preview.is_some() {
             completion.observer.mark_stream_failed();
         }
@@ -11305,6 +11488,10 @@ mod live_responses_test;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod stream_recovery {
+        include!("route_proxy_service/stream_recovery_tests.rs");
+    }
 
     mod continuation_safety {
         include!("route_proxy_service/continuation_safety_tests.rs");

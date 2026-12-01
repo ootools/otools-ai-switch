@@ -144,6 +144,30 @@
     "class": "server_error"
   },
   {
+    "id": "stream-interrupted",
+    "name": "上游流式响应中断",
+    "enabled": true,
+    "groups": [
+      [
+        {
+          "field": "code_or_type",
+          "op": "equals",
+          "value": "upstream_stream_read_error"
+        }
+      ],
+      [
+        {
+          "field": "message",
+          "op": "contains_any",
+          "value": "stream disconnected before completion\nstream closed before response.completed"
+        }
+      ]
+    ],
+    "exclude": [],
+    "action": "retry",
+    "class": "transport"
+  },
+  {
     "id": "transport",
     "name": "连接或读取失败",
     "enabled": true,
