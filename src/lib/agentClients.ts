@@ -29,6 +29,7 @@ const CLIENTS: Record<string, AgentClientInfo> = {
   pi: { label: "Pi", color: "#e36d40" },
   kimi_code: { label: "Kimi Code", color: "#171717" },
   minimax_agent: { label: "MiniMax Agent", color: "#e94467" },
+  trae: { label: "Trae IDE（手动配置）", color: "#f0644f" },
   unknown: { label: "Unknown client", color: "#64748b" },
 };
 

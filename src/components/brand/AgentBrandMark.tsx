@@ -23,7 +23,8 @@ export type AgentBrandKey =
   | "pi"
   | "kimi_code"
   | "minimax_agent"
-  | "agy";
+  | "agy"
+  | "trae";
 
 type BrandSpec = {
   color: string;
@@ -54,6 +55,7 @@ const BRANDS: Record<AgentBrandKey, BrandSpec> = {
   pi: { color: "#e36d40", label: "Pi", glyph: textGlyph("Pi", 11) },
   kimi_code: { color: "#171717", label: "Kimi Code", glyph: textGlyph("K") },
   minimax_agent: { color: "#e94467", label: "MiniMax Agent", glyph: textGlyph("M") },
+  trae: { color: "#f0644f", label: "Trae IDE（手动配置）", glyph: textGlyph("T") },
   zcode: { color: "#5B5BD6", label: "ZCode", glyph: textGlyph("Z") },
   deepseek_harness: {
     color: "#4D6BFE",

@@ -13,6 +13,7 @@ describe("AgentLogo", () => {
     ["kimi_code", "Kimi Code", "K"],
     ["minimax_agent", "MiniMax Agent", "M"],
     ["agy", "Antigravity CLI (AGY)", "AG"],
+    ["trae", "Trae IDE（手动配置）", "T"],
   ])("names the new %s client and supplies its offline brand mark", (clientKey, label, glyph) => {
     const { container } = render(<AgentLogo clientKey={clientKey} />);
     expect(screen.getByRole("img", { name: label })).toBeInTheDocument();

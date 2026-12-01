@@ -334,12 +334,35 @@ describe("ClientSetupScreen", () => {
     );
   });
 
-  it("shows explicit manual limitations rather than pretend Kiro or Trae writes", async () => {
+  it("shows Trae as manual-only and never includes it in automatic writes", async () => {
+    const user = userEvent.setup();
     setup();
     await screen.findByRole("checkbox", { name: "写入 Codex CLI" });
-    expect(screen.getByText(/Trae IDE.*自定义模型/)).toBeInTheDocument();
-    expect(screen.getByText(/Kiro.*未提供经过验证/)).toBeInTheDocument();
-    expect(screen.queryByRole("checkbox", { name: /写入.*(?:Kiro|Trae)/ })).not.toBeInTheDocument();
+
+    const trae = screen.getByRole("checkbox", { name: "Trae IDE（手动配置）" });
+    expect(trae).not.toBeChecked();
+    await user.click(trae);
+
+    const dialog = screen.getByRole("dialog", { name: "Trae IDE 需要手动配置" });
+    expect(dialog).toHaveTextContent(/无法自动配置/);
+    expect(dialog).toHaveTextContent(/添加模型 → 自定义模型/);
+    expect(trae).not.toBeChecked();
+    expect(screen.getByRole("group", { name: "配置写入操作" })).toHaveTextContent("已勾选 1 / 7");
+    expect(screen.queryByRole("checkbox", { name: "写入 Trae IDE" })).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "查看 Trae 手动配置参数" }));
+    expect(screen.queryByRole("dialog", { name: "Trae IDE 需要手动配置" })).not.toBeInTheDocument();
+    const manual = screen.getByText("手动接入参数").closest("details");
+    expect(manual).toHaveAttribute("open");
+    expect(screen.getByLabelText("Trae Base URL")).toHaveValue("http://127.0.0.1:43111/v1");
+    expect(screen.getByLabelText("Trae API Key")).toHaveValue("sk-ai-switch-codex-key");
+    expect(screen.getByLabelText("Trae 模型（手动选择）")).toBeInTheDocument();
+    expect(writeRouteProxyConfigs).not.toHaveBeenCalled();
+
+    await user.click(trae);
+    expect(screen.getByRole("dialog", { name: "Trae IDE 需要手动配置" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Trae IDE 需要手动配置" })).not.toBeInTheDocument();
   });
 
   it("keeps write actions outside the scrolling client list", async () => {
@@ -450,9 +473,11 @@ describe("ClientSetupScreen", () => {
     expect(screen.queryByRole("checkbox", { name: "写入 Cursor" })).not.toBeInTheDocument();
     expect(screen.getByText(/不会写入 Cursor 的本地设置/)).toBeInTheDocument();
     expect(screen.getByText(/远程 Cursor/)).toBeInTheDocument();
-    await screen.findByRole("option", { name: "cursor-catalog-model" });
+    const cursorSection = screen.getByText("Cursor IDE（手动配置）").closest("section");
+    expect(cursorSection).not.toBeNull();
+    await within(cursorSection!).findByRole("option", { name: "cursor-catalog-model" });
     expect(listRouteProxyModels).toHaveBeenCalledWith("codex");
-    expect(screen.getByRole("combobox", { name: "Cursor 模型" })).toHaveValue(
+    expect(within(cursorSection!).getByRole("combobox", { name: "Cursor 模型" })).toHaveValue(
       "cursor-catalog-model",
     );
     await waitFor(() =>
