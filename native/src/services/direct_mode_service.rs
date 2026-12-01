@@ -89,7 +89,7 @@ fn credential_interface_format(config_json: &str) -> String {
         .unwrap_or_default()
 }
 
-fn api_direct_platforms(interface_format: &str) -> &'static [PlatformId] {
+fn api_direct_platform_order(interface_format: &str) -> &'static [PlatformId] {
     match interface_format {
         "openai-responses" => &[PlatformId::Codex],
         "anthropic" => &[PlatformId::Claude],
@@ -351,12 +351,20 @@ impl DirectModeService {
         if credential.kind != "api" {
             return Ok(Vec::new());
         }
-        let platforms = api_direct_platforms(&credential_interface_format(&credential.config_json));
+        let interface_format = credential_interface_format(&credential.config_json);
+        let platforms = api_direct_platform_order(&interface_format);
         let mut seen = std::collections::HashSet::new();
         let mut targets = Vec::new();
-        for platform in platforms {
+        // Keep established defaults first, then include clients whose wire
+        // dialect differs from their pool (e.g. Chat clients in the Codex pool).
+        for platform in platforms.iter().chain(PlatformId::ALL.iter()) {
             for client in registry.direct_clients_for_platform(*platform) {
-                if seen.insert(client.client_key.clone()) {
+                let compatible = registry
+                    .by_target_key(&client.target_key)
+                    .is_some_and(|adapter| {
+                        adapter.direct_api_interface_format() == interface_format
+                    });
+                if compatible && seen.insert(client.client_key.clone()) {
                     targets.push(direct_target(
                         &client.client_key,
                         &client.display_name,

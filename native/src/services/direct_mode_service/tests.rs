@@ -813,11 +813,11 @@ async fn targets_list_registered_clients_by_api_wire_dialect() {
     let cases = [
         ("openai-responses", "codex", &["codex", "zcode"][..]),
         ("anthropic", "claude_code", &["claude_code", "zcode"][..]),
-        ("gemini", "gemini_cli", &["gemini_cli"][..]),
+        ("gemini", "gemini_cli", &["gemini_cli", "agy"][..]),
         (
             "openai",
             "opencode",
-            &["grok", "opencode", "openclaw", "hermes"][..],
+            &["grok", "opencode", "openclaw", "hermes", "pi", "kimi_code", "minimax_agent"][..],
         ),
     ];
     for (dialect, expected_first, expected_subset) in cases {
@@ -835,12 +835,80 @@ async fn targets_list_registered_clients_by_api_wire_dialect() {
             );
         }
         assert!(
-            !keys.contains(&"gemini_cli_env"),
+            !keys.contains(&"gemini_cli_env") && !keys.contains(&"agy_launcher"),
             "companion files are not selectable targets"
         );
         if dialect == "gemini" {
-            assert_eq!(targets.len(), 1, "Gemini settings and env are one client");
+            assert_eq!(
+                keys,
+                ["gemini_cli", "agy"],
+                "companion files must not become separate clients"
+            );
         }
+    }
+}
+
+#[tokio::test]
+async fn chat_only_clients_are_not_offered_for_responses_accounts() {
+    let (_, _, pool, _) = fixture().await;
+    let id = direct_target_account(&pool, "codex", "api", "custom", "openai-responses").await;
+    let targets = DirectModeService::targets(&pool, &id).await.unwrap();
+    for key in ["pi", "kimi_code", "minimax_agent"] {
+        assert!(
+            !targets.iter().any(|target| target.client_key == key),
+            "Chat Completions client {key} cannot consume Responses accounts"
+        );
+    }
+}
+
+#[tokio::test]
+async fn chat_only_clients_write_chat_accounts_and_reject_responses_before_writing() {
+    for (client, relative_path) in [
+        ("pi", ".pi/agent/models.json"),
+        ("kimi_code", ".kimi/config.toml"),
+        ("minimax_agent", ".mini-agent/config/config.yaml"),
+    ] {
+        let (root, paths, pool, runtime) = fixture().await;
+        let responses =
+            direct_target_account(&pool, "codex", "api", "custom", "openai-responses").await;
+        DirectModeService::enable_for_home_target(
+            &paths,
+            &pool,
+            &runtime,
+            root.path(),
+            &responses,
+            client,
+            "codex",
+        )
+        .await
+        .expect_err("Responses credentials must be rejected before writing Chat configs");
+        let path = root.path().join(relative_path);
+        assert!(!path.exists(), "rejected {client} write created a config file");
+        assert!(DirectModeService::statuses(&pool).await.unwrap().is_empty());
+
+        let chat = direct_target_account(&pool, "codex", "api", "custom", "openai").await;
+        DirectModeService::enable_for_home_target(
+            &paths,
+            &pool,
+            &runtime,
+            root.path(),
+            &chat,
+            client,
+            "codex",
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{client} must accept Chat credentials: {error:?}"));
+        let config = std::fs::read_to_string(&path).unwrap();
+        assert!(config.contains("https://upstream.example/v1"), "{client}");
+        assert!(config.contains("target-key"), "{client}");
+        assert!(config.contains("native-model"), "{client}");
+        assert!(
+            !config.contains("alias"),
+            "direct writes need upstream model IDs, not gateway aliases"
+        );
+        let statuses = DirectModeService::statuses(&pool).await.unwrap();
+        assert_eq!(statuses.len(), 1, "{client}");
+        assert_eq!(statuses[0].status, "active", "{client}");
     }
 }
 

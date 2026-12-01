@@ -34,6 +34,7 @@ import {
   DEFAULT_AGENT_PLATFORM,
   MESSAGES_AGENT_PLATFORM,
   clientSetupPlatforms,
+  clientConfigWriteHint,
   defaultAgentInterfaceFormat,
   interfaceFormatForClient,
   interfaceFormatHints,
@@ -904,6 +905,11 @@ export function ClientSetupScreen({
                   ) : null}
                 </div>
               ) : null}
+              {clientConfigWriteHint(client.client_key) ? (
+                <p className="mt-2 text-[11px] leading-5 text-stone-500">
+                  {clientConfigWriteHint(client.client_key)}
+                </p>
+              ) : null}
               {isClaudeCode ? (
                 <p className="mt-2 text-[11px] leading-5 text-stone-500">
                   使用 Anthropic Messages 协议；模型槽位映射可单独设置。
@@ -1105,6 +1111,8 @@ export function ClientSetupScreen({
                   </details>
                 ) : null}
                 <p className="text-[11px] leading-5 text-stone-500">内置支持之外的 Agent 可手动填写这些参数；主 Key 覆盖 Codex / Chat 协议族。</p>
+                <p className="text-[11px] leading-5 text-stone-500">Trae IDE 请在自定义模型设置中手动填写以上兼容 API 参数；没有经过验证的自动配置文件写入器，不会显示为已写入。</p>
+                <p className="text-[11px] leading-5 text-stone-500">Kiro 暂未提供经过验证的自定义网关配置写入器；不会猜测设置键名或修改其内部数据库。</p>
               </div>
             </details>
 

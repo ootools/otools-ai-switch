@@ -26,6 +26,22 @@ Google 图片预设分为 Nano Banana（`gemini-2.5-flash-image`）与 Nano Bana
 
 模型清单默认「路由模式」（原「精确模式」），每个 API 账号各出「账号/模型」并钉在该账号；需要同名模型池内轮换时可切回「聚合模式」。Claude Code 只有固定的 `/model` 槽位，卡片上的「设置」会打开槽位映射弹窗；槽位按模型模式分别保存，因为路由模式的模型 id 带账号前缀、聚合模式是裸别名，两者不能共用一份映射。参考了统一账号池后已不可达的旧 Claude 平台账号角色表单行结构。
 
+### 新增智能体配置写入
+
+| 客户端 | 写入目标 | 使用说明 |
+| --- | --- | --- |
+| Pi | `~/.pi/agent/models.json` | 添加 `ai-switch` 供应商和模型目录，支持 `PI_CODING_AGENT_DIR` 的绝对路径覆盖；在 Pi 的 `/model` 中选择模型。 |
+| Kimi Code | `~/.kimi/config.toml` | 写入供应商、模型目录和默认模型，保留其他供应商及 TOML 注释；仅存在旧 `config.json` 时更新旧文件，不另建 TOML 覆盖原配置。 |
+| MiniMax Agent | `~/.mini-agent/config/config.yaml` | 面向 MiniMax 开源 Mini-Agent，使用 OpenAI Chat Completions；保留无关配置及注释。不适用于 MiniMax 网页/桌面产品。 |
+| Antigravity CLI（AGY） | `~/.gemini/antigravity-cli/settings.json` 及同目录启动脚本 | 使用 Gemini 兼容协议，同时生成仅对子进程注入 Key 和端点的脚本；必须通过此脚本启动，不能仅直接运行 `agy`。 |
+| Grok | 现有 Grok 适配器 | 沿用现有入口和行为，本次不重写其凭据/登录存储。 |
+
+AGY 启动方式：Windows 在 PowerShell 中执行 `powershell -File "$HOME/.gemini/antigravity-cli/ai-switch.ps1"`；macOS/Linux 执行 `sh "$HOME/.gemini/antigravity-cli/ai-switch.sh"`。脚本支持传递 CLI 参数，不修改全局环境变量或 shell 启动文件。启动脚本包含网关 Key，请勿公开；若本机策略不允许执行脚本，需由用户按本机策略处理，不会自动绕过执行策略。
+
+新增客户端沿用原有写入前快照、回滚和客户端来源后缀（`.pi`、`.kimi_code`、`.minimax_agent`、`.agy`）；配置损坏或模型列表为空时拒绝写入。AGY 的设置文件与启动脚本作为同一组写入/还原。
+
+**尚未实现自动写入的目标**：Trae IDE 可在自定义模型设置中手动填写页面提供的兼容 API 地址、Key 和模型；目前没有经过验证的自动配置文件写入器。Kiro 同样没有接入经过验证的自定义网关写入入口。不会为二者猜测配置键、编辑内部数据库，或把“复制参数”标记为配置成功。Trae IDE 与开源 `trae-agent` 不是同一个配置目标。
+
 ## 本地构建
 
 需要 Node.js 22.15+、pnpm、Rust，以及当前平台对应的 C/C++ 编译工具。SDK 源码已固定在 `vendor/otools-plugin-sdk`，构建无需原版 ai-switch 或相邻 OTools 仓库。

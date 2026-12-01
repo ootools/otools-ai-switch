@@ -3667,6 +3667,68 @@ command = "npx"
     }
 
     #[tokio::test]
+    async fn writes_new_agents_with_per_client_keys_and_snapshot_restore() {
+        let fixture = ServiceFixture::new().await;
+        seed_codex_pool_member(&fixture.pool, "gpt-6.2-astra").await;
+        let clients = ["pi", "kimi_code", "minimax_agent"].map(str::to_owned);
+        let outcomes = RouteConfigService::write_configs_for_home(
+            &fixture.paths, &fixture.pool, &fixture.runtime, BASE_URL,
+            "codex", &fixture.home, Some(&clients),
+        ).await.expect("write new clients");
+        assert_eq!(outcomes.len(), 3);
+        assert!(outcomes.iter().all(|outcome| outcome.status == "succeeded"), "{outcomes:?}");
+        let registry = TargetAdapterRegistry::new();
+        for key in &clients {
+            let adapter = registry.by_client_and_platform(key, PlatformId::Codex).unwrap();
+            let path = adapter.resolve_path(&fixture.home);
+            let text = tokio::fs::read_to_string(&path).await.expect("written file");
+            assert!(text.contains(&format!(".{key}")), "{key}: client suffix missing");
+            assert!(text.contains("gpt-6.2-astra"), "{key}: model missing");
+            assert_eq!(adapter.inspect(&path, Some(text.as_bytes())).file_status, "managed", "{key}");
+            ConfigWriteCoordinator::restore_native_for_home(
+                &fixture.paths, &fixture.pool, &fixture.runtime, &fixture.home, adapter.target_key(),
+            ).await.expect("restore newly created file");
+            assert!(!path.exists(), "{key}: rollback must remove a file that did not exist before");
+        }
+    }
+
+    #[tokio::test]
+    async fn agy_settings_and_launcher_write_and_restore_as_one_group() {
+        let fixture = ServiceFixture::new().await;
+        seed_codex_pool_member(&fixture.pool, "gemini-pro").await;
+        let registry = TargetAdapterRegistry::new();
+        let settings_path = registry.by_target_key("agy").unwrap().resolve_path(&fixture.home);
+        let launcher_path = registry.by_target_key("agy_launcher").unwrap().resolve_path(&fixture.home);
+        tokio::fs::create_dir_all(settings_path.parent().unwrap()).await.unwrap();
+        let original = br#"{"colorScheme":"tokyo night"}"#;
+        tokio::fs::write(&settings_path, original).await.unwrap();
+        let clients = ["agy".to_owned()];
+        let outcomes = RouteConfigService::write_configs_for_home(
+            &fixture.paths, &fixture.pool, &fixture.runtime, BASE_URL,
+            "gemini", &fixture.home, Some(&clients),
+        ).await.expect("write AGY group");
+        assert_eq!(outcomes.len(), 2);
+        assert!(outcomes.iter().all(|outcome| outcome.status == "succeeded"), "{outcomes:?}");
+        let launcher = tokio::fs::read_to_string(&launcher_path).await.unwrap();
+        assert!(launcher.contains(".agy"));
+        assert!(launcher.contains("GEMINI_API_KEY"));
+        ConfigWriteCoordinator::restore_native_for_home(
+            &fixture.paths, &fixture.pool, &fixture.runtime, &fixture.home, "agy",
+        ).await.expect("restore AGY group");
+        assert_eq!(tokio::fs::read(&settings_path).await.unwrap(), original);
+        assert!(!launcher_path.exists());
+
+        tokio::fs::write(&launcher_path, b"# existing user script\necho untouched").await.unwrap();
+        let result = RouteConfigService::write_configs_for_home(
+            &fixture.paths, &fixture.pool, &fixture.runtime, BASE_URL,
+            "gemini", &fixture.home, Some(&clients),
+        ).await;
+        assert!(result.is_err());
+        assert_eq!(tokio::fs::read(&settings_path).await.unwrap(), original);
+        assert_eq!(tokio::fs::read(&launcher_path).await.unwrap(), b"# existing user script\necho untouched");
+    }
+
+    #[tokio::test]
     async fn a_corrupt_zcode_config_does_not_block_the_codex_cli_write() {
         let fixture = ServiceFixture::new().await;
         seed_codex_pool_member(&fixture.pool, "gpt-5.6-sol").await;

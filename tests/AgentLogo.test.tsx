@@ -8,6 +8,17 @@ import { agentClientInfo } from "../src/lib/agentClients";
 import { ClientIcon } from "../src/lib/clientSetup";
 
 describe("AgentLogo", () => {
+  it.each([
+    ["pi", "Pi", "Pi"],
+    ["kimi_code", "Kimi Code", "K"],
+    ["minimax_agent", "MiniMax Agent", "M"],
+    ["agy", "Antigravity CLI (AGY)", "AG"],
+  ])("names the new %s client and supplies its offline brand mark", (clientKey, label, glyph) => {
+    const { container } = render(<AgentLogo clientKey={clientKey} />);
+    expect(screen.getByRole("img", { name: label })).toBeInTheDocument();
+    expect(container.querySelector("svg text")).toHaveTextContent(glyph);
+  });
+
   it.each(["codex", "claude_code", "gemini_cli", "grok", "opencode", "openclaw", "hermes", "zcode", "workbuddy", "workbuddy_ai", "codebuddy_cli", "qoder_cli", "qoder_cn_cli", "deepseek_harness", "deepseek_harness_desktop"])("renders %s locally with an accessible name", (clientKey) => {
     const { container } = render(<AgentLogo clientKey={clientKey} />);
     expect(screen.getByRole("img", { name: agentClientInfo(clientKey).label })).toBeInTheDocument();

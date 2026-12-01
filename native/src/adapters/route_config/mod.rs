@@ -1,3 +1,4 @@
+mod agy;
 mod claude_model_picker;
 mod client_home;
 mod codex;
@@ -8,6 +9,7 @@ mod json_agent;
 mod openclaw;
 mod opencode;
 mod qoder_cli;
+mod third_party_agents;
 mod workbuddy;
 mod zcode;
 
@@ -18,6 +20,7 @@ use crate::{
     error::AppError,
     models::{platform::PlatformId, route_credential::ClaudeSlotWrite},
 };
+use agy::{AgyAdapter, AgyLauncherAdapter};
 use codex::CodexAdapter;
 use deepseek_harness::DeepSeekHarnessAdapter;
 use gemini_env::GeminiEnvAdapter;
@@ -27,6 +30,7 @@ use json_agent::JsonAgentAdapter;
 use openclaw::OpenClawAdapter;
 use opencode::OpenCodeAdapter;
 use qoder_cli::QoderCliAdapter;
+use third_party_agents::{KimiCodeAdapter, MiniMaxAgentAdapter, PiAdapter};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
@@ -206,6 +210,19 @@ pub trait TargetAdapter: Send + Sync {
     /// its config because it cannot discover models itself.
     fn requires_client_models(&self) -> bool;
     fn platform(&self) -> PlatformId;
+    /// Actual API wire dialect accepted by this config, independent of the
+    /// gateway pool identity. Official logins still target only native clients.
+    fn direct_api_interface_format(&self) -> &'static str {
+        match self.platform() {
+            PlatformId::Codex => "openai-responses",
+            PlatformId::Claude => "anthropic",
+            PlatformId::Gemini => "gemini",
+            PlatformId::Grok
+            | PlatformId::OpenCode
+            | PlatformId::OpenClaw
+            | PlatformId::Hermes => "openai",
+        }
+    }
     fn visible_in_setup(&self) -> bool {
         true
     }
@@ -260,6 +277,13 @@ impl TargetAdapterRegistry {
                 // (`~/.qoder-cn`), not a rename of the international build.
                 Arc::new(QoderCliAdapter::cn_codex()),
                 Arc::new(QoderCliAdapter::cn_claude()),
+                // These independently-configured agents use the unified Codex
+                // pool, but own native config files and API models.
+                Arc::new(PiAdapter),
+                Arc::new(KimiCodeAdapter),
+                Arc::new(MiniMaxAgentAdapter),
+                Arc::new(AgyAdapter),
+                Arc::new(AgyLauncherAdapter),
                 // Each of these three is its own platform's CLI rather than a
                 // second client for Codex or Claude: they hold their own pool,
                 // their own proxy key and their own model list.
@@ -883,7 +907,7 @@ api_key = "legacy-key"
                 .iter()
                 .map(|client| client.client_key.as_str())
                 .collect::<Vec<_>>(),
-            vec!["gemini_cli"]
+            vec!["gemini_cli", "agy"]
         );
         assert_eq!(gemini[0].target_key, "gemini_cli");
     }
@@ -940,7 +964,10 @@ api_key = "legacy-key"
                 "workbuddy_ai",
                 "codebuddy_cli",
                 "qoder_cli",
-                "qoder_cn_cli"
+                "qoder_cn_cli",
+                "pi",
+                "kimi_code",
+                "minimax_agent"
             ]
         );
         assert_eq!(codex[0].display_name, "Codex CLI");
@@ -982,6 +1009,101 @@ api_key = "legacy-key"
         // Exactly one native client per platform: the write dialog default-checks
         // every `native` client, so a second one would silently double-write.
         assert_eq!(claude.iter().filter(|client| client.native).count(), 1);
+    }
+
+    #[test]
+    fn new_agent_clients_write_native_provider_configs_without_touching_other_settings() {
+        let registry = TargetAdapterRegistry::new();
+        let with_models = RouteConfigInput {
+            client_models: vec![
+                ClientModel {
+                    id: "gpt-6.2-astra".to_string(),
+                    context_window: 262_144,
+                    max_output_tokens: 65_536,
+                    reasoning_levels: vec!["low".to_string(), "high".to_string()],
+                    supports_image_input: true,
+                },
+                ClientModel {
+                    id: "claude-sonnet-5".to_string(),
+                    context_window: 200_000,
+                    max_output_tokens: 32_000,
+                    reasoning_levels: Vec::new(),
+                    supports_image_input: false,
+                },
+            ],
+            ..input()
+        };
+
+        let pi = registry.by_client_and_platform("pi", PlatformId::Codex).unwrap();
+        assert_eq!(pi.resolve_path(Path::new("/home/user")), Path::new("/home/user/.pi/agent/models.json"));
+        let pi_json: serde_json::Value = serde_json::from_slice(
+            &pi.render(
+                Path::new("models.json"),
+                Some(br#"{"providers":{"other":{"api":"openai-completions"}},"keep":true}"#),
+                &with_models,
+            ).unwrap(),
+        ).unwrap();
+        assert_eq!(pi_json["keep"], true);
+        assert_eq!(pi_json["providers"]["ai-switch"]["apiKey"], ROUTE_PROXY_KEY);
+        assert_eq!(pi_json["providers"]["ai-switch"]["models"][0]["id"], "gpt-6.2-astra");
+        assert_eq!(pi_json["providers"]["ai-switch"]["models"][0]["contextWindow"], 262144);
+
+        let kimi = registry.by_client_and_platform("kimi_code", PlatformId::Codex).unwrap();
+        assert_eq!(kimi.resolve_path(Path::new("/home/user")), Path::new("/home/user/.kimi/config.toml"));
+        let kimi_text = String::from_utf8(kimi.render(
+            Path::new("config.toml"),
+            Some(b"# keep comment\n[services.moonshot_search]\nbase_url = \"https://search.example\"\n"),
+            &with_models,
+        ).unwrap()).unwrap();
+        let kimi_doc = kimi_text.parse::<toml::Value>().unwrap();
+        assert!(kimi_text.contains("# keep comment"));
+        assert_eq!(kimi_doc["providers"]["ai-switch"]["type"].as_str(), Some("openai_legacy"));
+        assert_eq!(kimi_doc["providers"]["ai-switch"]["api_key"].as_str(), Some(ROUTE_PROXY_KEY));
+        assert_eq!(kimi_doc["default_model"].as_str(), Some("ai-switch-gpt-6.2-astra"));
+
+        let minimax = registry.by_client_and_platform("minimax_agent", PlatformId::Codex).unwrap();
+        assert_eq!(minimax.resolve_path(Path::new("/home/user")), Path::new("/home/user/.mini-agent/config/config.yaml"));
+        let minimax_yaml: serde_yaml::Value = serde_yaml::from_slice(&minimax.render(
+            Path::new("config.yaml"),
+            Some(b"workspace_dir: ./work\nmax_steps: 5\n"),
+            &with_models,
+        ).unwrap()).unwrap();
+        assert_eq!(minimax_yaml["workspace_dir"].as_str(), Some("./work"));
+        assert_eq!(minimax_yaml["provider"].as_str(), Some("openai"));
+        assert_eq!(minimax_yaml["api_key"].as_str(), Some(ROUTE_PROXY_KEY));
+        assert_eq!(minimax_yaml["model"].as_str(), Some("gpt-6.2-astra"));
+    }
+
+    #[test]
+    fn agy_writes_supported_settings_and_a_credentialed_launcher_as_companion() {
+        let registry = TargetAdapterRegistry::new();
+        let agy = registry.by_client_and_platform("agy", PlatformId::Gemini).expect("AGY adapter");
+        assert!(!agy.native());
+        assert_eq!(agy.companion_target_keys(), &["agy_launcher"]);
+        let mut plan = input();
+        plan.client_models.push(ClientModel {
+            id: "gemini-pro".into(), context_window: 200_000, max_output_tokens: 32_000,
+            reasoning_levels: Vec::new(), supports_image_input: true,
+        });
+        let path = Path::new("settings.json");
+        let bytes = agy.render(path, Some(br#"{"colorScheme":"tokyo night","customModelsConfig":{"customModels":{"personal":{"modelName":"keep"}}}}"#), &plan).unwrap();
+        let root: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(root["modelProvider"], "gemini");
+        assert_eq!(root["colorScheme"], "tokyo night");
+        assert_eq!(root["customModelsConfig"]["customModels"]["personal"]["modelName"], "keep");
+        assert_eq!(root["customModelsConfig"]["customModels"]["ai-switch-gemini-pro"]["modelName"], format!("gemini-api://{BASE_URL}/models/gemini-pro"));
+        assert!(!String::from_utf8(bytes).unwrap().contains(ROUTE_PROXY_KEY));
+        let launcher = registry.by_target_key("agy_launcher").unwrap();
+        assert!(!launcher.visible_in_setup());
+        let script = String::from_utf8(launcher.render(Path::new("ai-switch.ps1"), None, &plan).unwrap()).unwrap();
+        assert!(script.contains("$env:GEMINI_API_KEY ="));
+        assert!(script.contains(ROUTE_PROXY_KEY));
+        assert!(script.contains("$env:GOOGLE_GEMINI_BASE_URL ="));
+        assert!(script.contains("& agy @args"));
+        let unix_script = String::from_utf8(launcher.render(Path::new("ai-switch.sh"), None, &plan).unwrap()).unwrap();
+        assert!(unix_script.contains("export GEMINI_API_KEY="));
+        assert!(unix_script.contains("exec agy \"$@\""));
+        assert!(launcher.render(Path::new("ai-switch.sh"), Some(b"# user script\necho keep"), &plan).is_err());
     }
 
     #[test]

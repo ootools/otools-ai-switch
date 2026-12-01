@@ -19,7 +19,11 @@ export type AgentBrandKey =
   | "workbuddy_ai"
   | "codebuddy_cli"
   | "qoder_cli"
-  | "qoder_cn_cli";
+  | "qoder_cn_cli"
+  | "pi"
+  | "kimi_code"
+  | "minimax_agent"
+  | "agy";
 
 type BrandSpec = {
   color: string;
@@ -46,6 +50,10 @@ function textGlyph(text: string, fontSize = 13) {
 }
 
 const BRANDS: Record<AgentBrandKey, BrandSpec> = {
+  agy: { color: "#4285f4", label: "Antigravity CLI (AGY)", glyph: textGlyph("AG", 10) },
+  pi: { color: "#e36d40", label: "Pi", glyph: textGlyph("Pi", 11) },
+  kimi_code: { color: "#171717", label: "Kimi Code", glyph: textGlyph("K") },
+  minimax_agent: { color: "#e94467", label: "MiniMax Agent", glyph: textGlyph("M") },
   zcode: { color: "#5B5BD6", label: "ZCode", glyph: textGlyph("Z") },
   deepseek_harness: {
     color: "#4D6BFE",

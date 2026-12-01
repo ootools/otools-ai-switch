@@ -25,6 +25,10 @@ const CLIENTS: Record<string, AgentClientInfo> = {
   codebuddy_cli: { label: "CodeBuddy CLI", color: "#0a6cff" },
   qoder_cli: { label: "Qoder CLI", color: "#7c4dff" },
   qoder_cn_cli: { label: "Qoder CN CLI", color: "#6a3fd6" },
+  agy: { label: "Antigravity CLI (AGY)", color: "#4285f4" },
+  pi: { label: "Pi", color: "#e36d40" },
+  kimi_code: { label: "Kimi Code", color: "#171717" },
+  minimax_agent: { label: "MiniMax Agent", color: "#e94467" },
   unknown: { label: "Unknown client", color: "#64748b" },
 };
 

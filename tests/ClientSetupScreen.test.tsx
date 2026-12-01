@@ -308,6 +308,40 @@ describe("ClientSetupScreen", () => {
     ]);
   });
 
+  it("groups Pi, Kimi Code, MiniMax and AGY by their actual adapter platform", async () => {
+    const extraClients: ConfigWriteClientStatus[] = [
+      ["pi", "Pi", "codex"],
+      ["kimi_code", "Kimi Code", "codex"],
+      ["minimax_agent", "MiniMax Agent", "codex"],
+      ["agy", "Antigravity CLI (AGY)", "gemini"],
+    ].map(([key, label, platform]) => ({
+      client_key: key, display_name: label, platform,
+      target_key: key, native: false, restart_required: true,
+      config_path: `/home/u/${key}/config`, file_status: "missing", error_code: null,
+    }));
+    vi.mocked(listConfigWriteClients).mockImplementation(async (platform) => extraClients.filter((client) => client.platform === platform));
+    const user = userEvent.setup();
+    setup();
+    for (const client of extraClients) {
+      await user.click(await screen.findByRole("checkbox", { name: `写入 ${client.display_name}` }));
+    }
+    await user.click(screen.getByRole("button", { name: "一键写入" }));
+    await waitFor(() => expect(writeRouteProxyConfigs).toHaveBeenCalledWith(
+      "http://127.0.0.1:43111", "codex", ["pi", "kimi_code", "minimax_agent"],
+    ));
+    expect(writeRouteProxyConfigs).toHaveBeenCalledWith(
+      "http://127.0.0.1:43111", "gemini", ["agy"],
+    );
+  });
+
+  it("shows explicit manual limitations rather than pretend Kiro or Trae writes", async () => {
+    setup();
+    await screen.findByRole("checkbox", { name: "写入 Codex CLI" });
+    expect(screen.getByText(/Trae IDE.*自定义模型/)).toBeInTheDocument();
+    expect(screen.getByText(/Kiro.*未提供经过验证/)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /写入.*(?:Kiro|Trae)/ })).not.toBeInTheDocument();
+  });
+
   it("keeps write actions outside the scrolling client list", async () => {
     const user = userEvent.setup();
     setup();
