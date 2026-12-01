@@ -5,6 +5,7 @@ fn official_credential(config: Value) -> SelectedCredential {
         id: "official-chat-bridge".to_string(),
         platform: "codex".to_string(),
         kind: "official".to_string(),
+        provider: "openai".to_string(),
         display_name: "Official chat bridge".to_string(),
         status: "ok".to_string(),
         route_priority: 3,

@@ -149,6 +149,7 @@ fn gemini_test_credential(dialect: &str) -> SelectedCredential {
         id: "gemini-review".into(),
         platform: "codex".into(),
         kind: "api".into(),
+        provider: "custom".to_string(),
         display_name: "Gemini review".into(),
         status: "ok".into(),
         route_priority: 0,

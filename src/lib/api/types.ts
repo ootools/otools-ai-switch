@@ -712,7 +712,7 @@ export type RoutePoolStats = {
 /**
  * How a platform names the models its pool advertises. `aggregate` merges the
  * pool into one word list and rotates; `precise` gives every API account its own
- * `账号/模型` entries and merges the official accounts under `official/`.
+ * `账号/模型` entries and merges subscription accounts under their vendor prefix (`openai/`, `claude/`, `grok/`, `gemini/`).
  */
 export type RoutePoolModelMode = "aggregate" | "precise";
 

@@ -1,4 +1,4 @@
-pub use crate::services::official_quota::{apply_official_quota_snapshot, OfficialQuotaSnapshot};
+﻿pub use crate::services::official_quota::{apply_official_quota_snapshot, OfficialQuotaSnapshot};
 use crate::adapters::route_config::TargetAdapterRegistry;
 use crate::database::repositories::route_credential_model_repository::RouteCredentialModelRepository;
 use crate::database::repositories::route_credential_repository::RouteCredentialRepository;
@@ -6796,6 +6796,8 @@ pub struct SelectedCredential {
     pub id: String,
     pub platform: String,
     pub kind: String,
+    /// Vendor tag (`openai` / `claude` / `grok` / `gemini` for subscriptions).
+    pub provider: String,
     pub display_name: String,
     pub status: String,
     pub route_priority: i64,
@@ -6952,7 +6954,7 @@ async fn load_scoped_candidates(
         return Ok(Vec::new());
     }
     let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-        "SELECT c.id, c.platform, c.kind, c.display_name, c.status,
+        "SELECT c.id, c.platform, c.kind, c.provider, c.display_name, c.status,
                 c.route_priority, c.max_concurrency,
                 c.secret_payload_json, c.config_json,
                 c.next_retry_at, c.cooldown_until
@@ -6997,6 +6999,7 @@ async fn load_scoped_candidates(
             id: row.get("id"),
             platform: row.get("platform"),
             kind: row.get("kind"),
+            provider: row.get("provider"),
             display_name: row.get("display_name"),
             status: row.get("status"),
             route_priority: row.get("route_priority"),
@@ -7179,20 +7182,19 @@ fn resolve_account_scoped_model(
         return (candidates, Some(model), body);
     };
 
-    let official_group = is_official_model_prefix(prefix);
     let matched: Vec<bool> = candidates
         .iter()
         .map(|candidate| {
             let is_official = candidate.credential.kind == "official";
-            if official_group {
-                // Every official account answers to the reserved prefix: they are
-                // pooled for quota rotation, and pinning one would cancel it.
-                return is_official;
+            if is_official {
+                // A subscription group is addressed by its vendor prefix. All
+                // accounts of that vendor answer to it and rotate for quota —
+                // pinning one would cancel the reason they are pooled.
+                return is_official_model_prefix(prefix, &candidate.credential.provider);
             }
-            !is_official
-                && accepted_prefixes(&candidate.credential.display_name, &candidate.credential.id)
-                    .iter()
-                    .any(|accepted| accepted.eq_ignore_ascii_case(prefix))
+            accepted_prefixes(&candidate.credential.display_name, &candidate.credential.id)
+                .iter()
+                .any(|accepted| accepted.eq_ignore_ascii_case(prefix))
         })
         .collect();
 
@@ -10096,6 +10098,7 @@ fn build_models_list_payload_with_baseline(
             id: &credential.id,
             display_name: &credential.display_name,
             kind: &credential.kind,
+            provider: &credential.provider,
             config_json: &credential.config_json,
         })
         .collect::<Vec<_>>();
@@ -15350,6 +15353,7 @@ mod tests {
             id: "credential".to_string(),
             platform: "codex".to_string(),
             kind: kind.to_string(),
+            provider: "custom".to_string(),
             display_name: "Credential".to_string(),
             status: "ok".to_string(),
             route_priority: 3,
@@ -17112,6 +17116,7 @@ mod tests {
             id: name.to_string(),
             platform: "codex".to_string(),
             kind: "api".to_string(),
+            provider: "custom".to_string(),
             display_name: name.to_string(),
             status: "ok".to_string(),
             route_priority: 3,
@@ -17232,6 +17237,7 @@ mod tests {
             id: "hermes-api".to_string(),
             platform: "hermes".to_string(),
             kind: "api".to_string(),
+            provider: "custom".to_string(),
             display_name: "Hermes API".to_string(),
             status: "ok".to_string(),
             route_priority: 3,
@@ -17282,6 +17288,7 @@ mod tests {
             id: "hermes-official".to_string(),
             platform: "hermes".to_string(),
             kind: "official".to_string(),
+            provider: "openai".to_string(),
             display_name: "Hermes Official".to_string(),
             status: "ok".to_string(),
             route_priority: 3,
@@ -19922,6 +19929,7 @@ data: [DONE]\n\n";
             id: "official-grok".to_string(),
             platform: "grok".to_string(),
             kind: "official".to_string(),
+            provider: "openai".to_string(),
             display_name: "Grok OAuth".to_string(),
             status: "ok".to_string(),
             route_priority: 3,
@@ -19983,6 +19991,7 @@ data: [DONE]\n\n";
             id: "official-grok-custom-ua".to_string(),
             platform: "grok".to_string(),
             kind: "official".to_string(),
+            provider: "openai".to_string(),
             display_name: "Grok Custom UA".to_string(),
             status: "ok".to_string(),
             route_priority: 3,
@@ -20034,6 +20043,7 @@ data: [DONE]\n\n";
             id: "official-grok-empty-ua".to_string(),
             platform: "grok".to_string(),
             kind: "official".to_string(),
+            provider: "openai".to_string(),
             display_name: "Grok Empty UA".to_string(),
             status: "ok".to_string(),
             route_priority: 3,
@@ -20103,6 +20113,7 @@ data: [DONE]\n\n";
             id: "official-grok-api".to_string(),
             platform: "grok".to_string(),
             kind: "official".to_string(),
+            provider: "openai".to_string(),
             display_name: "Grok API".to_string(),
             status: "ok".to_string(),
             route_priority: 3,
@@ -20133,6 +20144,7 @@ data: [DONE]\n\n";
             id: "claude-api-1".to_string(),
             platform: "claude".to_string(),
             kind: "api".to_string(),
+            provider: "custom".to_string(),
             display_name: "Claude API".to_string(),
             status: "ok".to_string(),
             route_priority: 1,
@@ -20362,6 +20374,7 @@ data: [DONE]\n\n";
             id: format!("{platform}-{dialect}"),
             platform: platform.to_string(),
             kind: "api".to_string(),
+            provider: "custom".to_string(),
             display_name: format!("{platform} via {dialect}"),
             status: "ok".to_string(),
             route_priority: 1,
@@ -20616,6 +20629,7 @@ data: [DONE]\n\n";
             id: "official-chatgpt".to_string(),
             platform: "codex".to_string(),
             kind: "official".to_string(),
+            provider: "openai".to_string(),
             display_name: "ChatGPT Plus".to_string(),
             status: "ok".to_string(),
             route_priority: 3,
@@ -20664,6 +20678,7 @@ data: [DONE]\n\n";
             id: "official-chatgpt-body".to_string(),
             platform: "codex".to_string(),
             kind: "official".to_string(),
+            provider: "openai".to_string(),
             display_name: "ChatGPT Plus".to_string(),
             status: "ok".to_string(),
             route_priority: 3,
@@ -20693,6 +20708,7 @@ data: [DONE]\n\n";
             id: "official-mapped".to_string(),
             platform: "codex".to_string(),
             kind: "official".to_string(),
+            provider: "openai".to_string(),
             display_name: "ChatGPT Mapped".to_string(),
             status: "ok".to_string(),
             route_priority: 3,
@@ -20729,6 +20745,7 @@ data: [DONE]\n\n";
             id: "official-jwt".to_string(),
             platform: "codex".to_string(),
             kind: "official".to_string(),
+            provider: "openai".to_string(),
             display_name: "ChatGPT Pro".to_string(),
             status: "ok".to_string(),
             route_priority: 3,
@@ -20765,6 +20782,7 @@ data: [DONE]\n\n";
             id: "official-relay".to_string(),
             platform: "codex".to_string(),
             kind: "official".to_string(),
+            provider: "openai".to_string(),
             display_name: "Relay Hosted".to_string(),
             status: "ok".to_string(),
             route_priority: 3,
@@ -20808,6 +20826,7 @@ data: [DONE]\n\n";
             id: "official-k12".to_string(),
             platform: "codex".to_string(),
             kind: "official".to_string(),
+            provider: "openai".to_string(),
             display_name: "K12 Agent".to_string(),
             status: "ok".to_string(),
             route_priority: 3,
@@ -21612,6 +21631,7 @@ data: [DONE]\n\n";
                 id: id.to_string(),
                 platform: "codex".to_string(),
                 kind: "api".to_string(),
+                provider: "custom".to_string(),
                 display_name: id.to_string(),
                 status: "ok".to_string(),
                 route_priority: 3,
@@ -21716,7 +21736,15 @@ data: [DONE]\n\n";
     fn official_credential(name: &str) -> SelectedCredential {
         let mut credential = api_credential(name, "openai");
         credential.kind = "official".to_string();
+        credential.provider = "openai".to_string();
         credential.config_json = r#"{"model_mappings":[]}"#.to_string();
+        credential
+    }
+
+    /// A subscription account of an arbitrary vendor, for multi-vendor pool tests.
+    fn subscription_credential(name: &str, provider: &str) -> SelectedCredential {
+        let mut credential = official_credential(name);
+        credential.provider = provider.to_string();
         credential
     }
 
@@ -21818,7 +21846,7 @@ data: [DONE]\n\n";
     }
 
     #[test]
-    fn the_official_prefix_pins_the_pool_to_every_official_account() {
+    fn the_vendor_prefix_pins_the_pool_to_every_subscription_of_that_vendor() {
         let api = api_credential_with_config("Grox", r#"{"model_mappings":[]}"#);
         let first = official_credential("chatgpt-one");
         let second = official_credential("chatgpt-two");
@@ -21826,8 +21854,8 @@ data: [DONE]\n\n";
         let (accounts, model, _) = resolve_scoped(
             "codex",
             vec![api, first, second],
-            "official/gpt-5.6-sol",
-            r#"{"model":"official/gpt-5.6-sol"}"#,
+            "openai/gpt-5.6-sol",
+            r#"{"model":"openai/gpt-5.6-sol"}"#,
         );
 
         // Both, so quota rotation — the only reason official accounts are pooled —
@@ -21837,6 +21865,46 @@ data: [DONE]\n\n";
             vec!["chatgpt-one".to_string(), "chatgpt-two".to_string()]
         );
         assert_eq!(model.as_deref(), Some("gpt-5.6-sol"));
+    }
+
+    #[test]
+    fn vendor_prefixes_isolate_subscription_groups_in_the_unified_pool() {
+        // The unified pool holds several vendors at once. Each vendor's prefix
+        // must reach only that vendor's subscription accounts, so a Claude
+        // request never rotates onto a ChatGPT account (or vice versa).
+        let openai_one = subscription_credential("chatgpt-one", "openai");
+        let openai_two = subscription_credential("chatgpt-two", "openai");
+        let claude_one = subscription_credential("claude-one", "claude");
+
+        let (openai_accounts, openai_model, _) = resolve_scoped(
+            "codex",
+            vec![
+                openai_one,
+                openai_two,
+                claude_one.clone(),
+            ],
+            "openai/gpt-5.6-sol",
+            r#"{"model":"openai/gpt-5.6-sol"}"#,
+        );
+        assert_eq!(
+            openai_accounts,
+            vec!["chatgpt-one".to_string(), "chatgpt-two".to_string()],
+            "openai/ must reach only the OpenAI subscriptions"
+        );
+        assert_eq!(openai_model.as_deref(), Some("gpt-5.6-sol"));
+
+        let (claude_accounts, claude_model, _) = resolve_scoped(
+            "codex",
+            vec![claude_one],
+            "claude/gpt-5.6-sol",
+            r#"{"model":"claude/gpt-5.6-sol"}"#,
+        );
+        assert_eq!(
+            claude_accounts,
+            vec!["claude-one".to_string()],
+            "claude/ must reach only the Claude subscription"
+        );
+        assert_eq!(claude_model.as_deref(), Some("gpt-5.6-sol"));
     }
 
     #[test]
@@ -21965,7 +22033,7 @@ data: [DONE]\n\n";
     }
 
     #[test]
-    fn precise_mode_lists_one_entry_per_api_account_and_one_for_the_official_group() {
+    fn precise_mode_lists_one_entry_per_api_account_and_one_per_vendor_group() {
         let grox = api_credential_with_config(
             "Grox",
             r#"{"model_mappings":[{"from":"gpt-5.6-sol","to":"sol-upstream"}]}"#,
@@ -21991,24 +22059,24 @@ data: [DONE]\n\n";
         assert!(ids.contains(&"Grox/gpt-5.6-sol"), "ids={ids:?}");
         // Whitespace in the account name would break config keys and shells.
         assert!(ids.contains(&"247-Kan/gpt-5.6-sol"), "ids={ids:?}");
-        assert!(ids.contains(&"official/gpt-5.6-sol"), "ids={ids:?}");
+        assert!(ids.contains(&"openai/gpt-5.6-sol"), "ids={ids:?}");
         // Nothing unprefixed survives: an aggregated id would rotate, which is
         // the opposite of what this mode is for.
         assert!(!ids.contains(&"gpt-5.6-sol"), "ids={ids:?}");
-        // The official group merges rather than expanding per account.
+        // The vendor group merges rather than expanding per account.
         let official_ids: Vec<&str> = ids
             .iter()
             .copied()
-            .filter(|id| id.starts_with("official/"))
+            .filter(|id| id.starts_with("openai/"))
             .collect();
         assert_eq!(
             official_ids,
             vec![
-                "official/gpt-6-astra",
-                "official/gpt-5.6-sol",
-                "official/gpt-5.6-terra",
-                "official/gpt-5.6-luna",
-                "official/gpt-5.5",
+                "openai/gpt-6-astra",
+                "openai/gpt-5.6-sol",
+                "openai/gpt-5.6-terra",
+                "openai/gpt-5.6-luna",
+                "openai/gpt-5.5",
             ],
             "ids={ids:?}"
         );
@@ -22469,7 +22537,9 @@ data: [DONE]\n\n";
 
     #[test]
     fn models_list_includes_codex_baseline_when_pool_has_wildcard_account() {
-        let wildcard = api_credential_with_config("wildcard", r#"{"model_mappings":[]}"#);
+        // An empty-mapping subscription account inherits the baseline; an API
+        // account would need an explicit mapping to contribute any model.
+        let wildcard = official_credential("wildcard");
         let mut mapped = api_credential("mapped", "openai");
         mapped.config_json = serde_json::json!({
             "model_mappings": [{"from":"gpt-5.6-sol","to":"sol-upstream"}]
@@ -22733,6 +22803,7 @@ data: [DONE]\n\n";
                 id: &credential.id,
                 display_name: &credential.display_name,
                 kind: &credential.kind,
+                provider: "custom",
                 config_json: &credential.config_json,
             }]),
             PoolModelMode::Aggregate,

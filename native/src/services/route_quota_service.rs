@@ -117,6 +117,7 @@ async fn refresh_credential(
         id: credential.id.clone(),
         platform: credential.platform.clone(),
         kind: credential.kind.clone(),
+        provider: "custom".to_string(),
         display_name: credential.display_name.clone(),
         status: credential.status.clone(),
         route_priority: credential.route_priority,
