@@ -541,6 +541,7 @@ mod tests {
             route_proxy_key_aliases: Vec::new(),
             claude_env: ClaudeEnvPlan::default(),
             codex_keep_login_state: false,
+            codex_default_model: None,
             client_models: vec![ClientModel {
                 id: "Account/gpt-6.2".into(),
                 context_window: 200_000,

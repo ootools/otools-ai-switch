@@ -1012,6 +1012,7 @@ async fn official_gemini_credentials_are_injected_and_route_files_are_restored_a
         claude_env: Default::default(),
         client_models: vec![],
         codex_keep_login_state: false,
+        codex_default_model: None,
     };
     let requests = ["gemini_cli", "gemini_cli_env"]
         .into_iter()
@@ -1144,6 +1145,7 @@ async fn returning_an_alternate_api_client_to_route_preserves_unrelated_settings
                 supports_image_input: false,
             }],
             codex_keep_login_state: false,
+            codex_default_model: None,
         },
     };
     DirectModeService::write_route(&paths, &pool, &runtime, request, false)
@@ -1272,6 +1274,7 @@ async fn official_grok_credentials_are_written_to_the_native_scoped_auth_store()
             claude_env: Default::default(),
             client_models: vec![],
             codex_keep_login_state: false,
+            codex_default_model: None,
         },
     };
     DirectModeService::write_route(&paths, &pool, &runtime, request, false)
@@ -1331,6 +1334,7 @@ async fn api_handover_preserves_official_auth_restore_point() {
         claude_env: Default::default(),
         client_models: vec![],
         codex_keep_login_state: false,
+        codex_default_model: None,
     };
     let requests = ["gemini_cli", "gemini_cli_env"].into_iter().map(|target_key| ConfigWriteRequest {
         adapter: registry.by_target_key(target_key).unwrap(),
@@ -1396,6 +1400,7 @@ async fn gemini_api_direct_write_and_route_return_cover_settings_and_env_togethe
         claude_env: Default::default(),
         client_models: vec![],
         codex_keep_login_state: false,
+        codex_default_model: None,
     };
     let requests = ["gemini_cli", "gemini_cli_env"]
         .into_iter()

@@ -220,6 +220,7 @@ fn direct_api_input(
             })
             .collect(),
         codex_keep_login_state: false,
+        codex_default_model: None,
     })
 }
 

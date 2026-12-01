@@ -214,6 +214,7 @@ mod tests {
             claude_env: Default::default(),
             client_models: vec![],
             codex_keep_login_state: false,
+            codex_default_model: None,
         }
     }
     #[test]

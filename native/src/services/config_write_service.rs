@@ -1363,6 +1363,7 @@ mod tests {
                     route_proxy_key_aliases: Vec::new(),
                     claude_env: ClaudeEnvPlan::default(),
                     codex_keep_login_state: false,
+                    codex_default_model: None,
                     client_models: Vec::new(),
                 },
             }
@@ -1386,6 +1387,7 @@ mod tests {
                     route_proxy_key_aliases: Vec::new(),
                     claude_env: ClaudeEnvPlan::default(),
                     codex_keep_login_state: false,
+                    codex_default_model: None,
                     client_models: Vec::new(),
                 },
             }
@@ -1733,6 +1735,7 @@ OTHER=value
             route_proxy_key_aliases: Vec::new(),
             claude_env: Default::default(),
             codex_keep_login_state: false,
+            codex_default_model: None,
             client_models: Vec::new(),
         };
         let requests = ["gemini_cli", "gemini_cli_env"]

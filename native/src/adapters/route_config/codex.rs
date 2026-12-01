@@ -113,14 +113,14 @@ fn apply_managed_config(
     document["model_catalog_json"] = value(CODEX_MODEL_CATALOG_FILENAME);
     // Resolve both values before touching the document: `existing_model` borrows
     // it, and the writes below need it mutably.
-    let selected_model = document
+    let selected_model = input.codex_default_model.clone().or_else(|| document
         .get("model")
         .and_then(Item::as_str)
         .map(str::trim)
         .filter(|model| !model.is_empty())
         .filter(|model| input.client_models.iter().any(|item| item.id == *model))
         .or_else(|| input.client_models.first().map(|item| item.id.as_str()))
-        .map(str::to_string);
+        .map(str::to_string));
     let selected_levels = selected_model
         .as_deref()
         .and_then(|model| input.client_models.iter().find(|item| item.id == model))
@@ -363,7 +363,7 @@ fn base_last_path_segment(base_url: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::{CodexAdapter, codex_route_proxy_base_url};
-    use crate::adapters::route_config::{ClaudeEnvPlan, RouteConfigInput, TargetAdapter};
+    use crate::adapters::route_config::{ClientModel, ClaudeEnvPlan, RouteConfigInput, TargetAdapter};
     use std::path::{Path, PathBuf};
     use toml_edit::Document;
 
@@ -381,6 +381,61 @@ mod tests {
         );
     }
 
+    #[test]
+    fn explicit_codex_model_overrides_existing_root_model_and_sets_its_reasoning_default() {
+        let input = selected_model_input("gpt-5.4-codex", &["low", "medium", "high", "max"]);
+        let existing = b"model = \"gpt-5-codex\"\nmodel_reasoning_effort = \"high\"\n";
+
+        let document = render_with_input(Some(existing), &input);
+
+        assert_eq!(document["model"].as_str(), Some("gpt-5.4-codex"));
+        assert_eq!(document["model_reasoning_effort"].as_str(), Some("max"));
+    }
+
+    #[test]
+    fn explicit_codex_model_without_reasoning_levels_removes_existing_effort() {
+        let input = selected_model_input("gpt-5.4-codex", &[]);
+        let existing = b"model = \"gpt-5-codex\"\nmodel_reasoning_effort = \"high\"\n";
+
+        let document = render_with_input(Some(existing), &input);
+
+        assert_eq!(document["model"].as_str(), Some("gpt-5.4-codex"));
+        assert!(document.get("model_reasoning_effort").is_none());
+    }
+
+    fn selected_model_input(selected_id: &str, selected_levels: &[&str]) -> RouteConfigInput {
+        let mut input = input(false);
+        input.codex_default_model = Some(selected_id.to_string());
+        input.client_models = vec![
+            ClientModel {
+                id: selected_id.to_string(),
+                context_window: 128_000,
+                max_output_tokens: 16_000,
+                reasoning_levels: selected_levels.iter().map(|level| (*level).to_string()).collect(),
+                supports_image_input: false,
+            },
+            ClientModel {
+                id: "gpt-5-codex".to_string(),
+                context_window: 128_000,
+                max_output_tokens: 16_000,
+                reasoning_levels: vec!["low".to_string(), "high".to_string()],
+                supports_image_input: false,
+            },
+        ];
+        input
+    }
+
+    fn render_with_input(existing: Option<&[u8]>, input: &RouteConfigInput) -> Document {
+        let (_dir, path) = signed_in_dir();
+        let rendered = CodexAdapter
+            .render(&path.join("config.toml"), existing, input)
+            .expect("render");
+        String::from_utf8(rendered)
+            .expect("utf8")
+            .parse::<Document>()
+            .expect("valid toml")
+    }
+
     fn input(keep_login_state: bool) -> RouteConfigInput {
         RouteConfigInput {
             base_url: "http://127.0.0.1:43111".to_string(),
@@ -389,6 +444,7 @@ mod tests {
             claude_env: ClaudeEnvPlan::default(),
             client_models: Vec::new(),
             codex_keep_login_state: keep_login_state,
+            codex_default_model: None,
         }
     }
 

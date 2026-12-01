@@ -496,11 +496,13 @@ export function writeRouteProxyConfigs(
   baseUrl: string | null | undefined,
   platform: string,
   clientKeys?: string[] | null,
+  codexDefaultModel?: string | null,
 ): Promise<ConfigWriteOutcome[]> {
   return invoke("write_route_proxy_configs", {
     baseUrl: baseUrl ?? null,
     platform,
     clientKeys: clientKeys ?? null,
+    ...(codexDefaultModel == null ? {} : { codexDefaultModel }),
   });
 }
 
@@ -511,11 +513,13 @@ export function routeConfigWriteIsStale(
   baseUrl: string | null | undefined,
   platform: string,
   clientKeys?: string[] | null,
+  codexDefaultModel?: string | null,
 ): Promise<boolean> {
   return invoke("route_config_write_is_stale", {
     baseUrl: baseUrl ?? null,
     platform,
     clientKeys: clientKeys ?? null,
+    ...(codexDefaultModel == null ? {} : { codexDefaultModel }),
   });
 }
 

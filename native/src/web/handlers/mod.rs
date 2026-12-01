@@ -1307,6 +1307,7 @@ pub async fn dispatch_command(
                 })
             })?;
             let client_keys = optional_string_array_arg(&args, "clientKeys")?;
+            let codex_default_model = optional_string_arg(&args, "codexDefaultModel")?;
             let status = RouteProxyService::status(&state.route_proxy).await;
             let resolved = base_url
                 .filter(|value| !value.is_empty())
@@ -1320,13 +1321,14 @@ pub async fn dispatch_command(
                     })
                 })?;
             to_value(
-                RouteConfigService::write_configs(
+                RouteConfigService::write_configs_with_codex_default_model(
                     &state.paths,
                     &state.pool,
                     &state.config_writes,
                     &resolved,
                     &platform,
                     client_keys.as_deref(),
+                    codex_default_model.as_deref(),
                 )
                 .await
                 .map_err(to_error)?,
@@ -1343,18 +1345,20 @@ pub async fn dispatch_command(
                 })
             })?;
             let client_keys = optional_string_array_arg(&args, "clientKeys")?;
+            let codex_default_model = optional_string_arg(&args, "codexDefaultModel")?;
             let status = RouteProxyService::status(&state.route_proxy).await;
             match base_url
                 .filter(|value| !value.is_empty())
                 .or(status.base_url)
             {
                 Some(resolved) => to_value(
-                    RouteConfigService::config_write_is_stale(
+                    RouteConfigService::config_write_is_stale_with_codex_default_model(
                         &state.paths,
                         &state.pool,
                         &resolved,
                         &platform,
                         client_keys.as_deref(),
+                        codex_default_model.as_deref(),
                     )
                     .await,
                 ),

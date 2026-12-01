@@ -90,6 +90,7 @@ const configWriteErrorMessages: Record<string, string> = {
   "config.concurrent_modification": "配置文件在写入期间被其他程序修改，未做改动。请重试。",
   "config.pool_models_empty": "算力池中没有可用模型，请先向池中加入账号。",
   "config.client_unavailable": "所选客户端不支持当前接口格式。",
+  "config.codex_default_model_unavailable": "所选 Codex 默认模型已不可用，请重新选择模型后重试。",
   "config.codex_login_missing":
     "已开启「保持 Codex 登录态」，但未找到 Codex 登录文件。请先在 Codex 中登录后再写入。",
   "config.codex_login_not_chatgpt":
@@ -451,6 +452,7 @@ export function ClientSetupScreen({
   const [slotSettingsError, setSlotSettingsError] = useState<string | null>(null);
   const [writeError, setWriteError] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<ConfigWriteOutcome[]>([]);
+  const [codexDefaultModel, setCodexDefaultModel] = useState<string | null>(null);
   const [cursorModel, setCursorModel] = useState("");
   const [traeModel, setTraeModel] = useState("");
 
@@ -715,11 +717,18 @@ export function ClientSetupScreen({
       const groups = groupsForClients(clients, clientKeys);
       const writeOutcomes: ConfigWriteOutcome[] = [];
       for (const group of groups) {
-        const results = await writeRouteProxyConfigs(
-          routeProxyQuery.data?.base_url ?? null,
-          group.platform,
-          group.clientKeys,
-        );
+        const results = group.clientKeys.includes("codex") && codexDefaultModel !== null
+          ? await writeRouteProxyConfigs(
+              routeProxyQuery.data?.base_url ?? null,
+              group.platform,
+              group.clientKeys,
+              codexDefaultModel,
+            )
+          : await writeRouteProxyConfigs(
+              routeProxyQuery.data?.base_url ?? null,
+              group.platform,
+              group.clientKeys,
+            );
         writeOutcomes.push(...results);
       }
 
@@ -802,17 +811,25 @@ export function ClientSetupScreen({
       settingsQuery.data?.claude_client_config_json ?? null,
       settingsQuery.data?.claude_slot_overrides_json ?? null,
       storedClientSelection,
+      codexDefaultModel,
       routePoolQuery.data?.model_mode ?? null,
     ],
     queryFn: async () => {
       const groups = groupsForClients(clients, storedClientSelection);
       const results = await Promise.all(
         groups.map((group) =>
-          routeConfigWriteIsStale(
-            routeProxyQuery.data?.base_url ?? null,
-            group.platform,
-            group.clientKeys,
-          ),
+          group.clientKeys.includes("codex") && codexDefaultModel !== null
+            ? routeConfigWriteIsStale(
+                routeProxyQuery.data?.base_url ?? null,
+                group.platform,
+                group.clientKeys,
+                codexDefaultModel,
+              )
+            : routeConfigWriteIsStale(
+                routeProxyQuery.data?.base_url ?? null,
+                group.platform,
+                group.clientKeys,
+              ),
         ),
       );
       return results.some(Boolean);
@@ -980,31 +997,65 @@ export function ClientSetupScreen({
                 <p className="mt-1 font-mono text-[11px] text-red-700">{client.error_code}</p>
               ) : null}
               {client.client_key === "codex" ? (
-                <div className="mt-2.5 border-t border-stone-200 pt-2.5">
-                  <label
-                    className="inline-flex cursor-pointer items-center gap-2 text-[12px] font-semibold text-stone-700"
-                    title="写入配置时让 Codex 继续使用自己的 ChatGPT 登录，保留联网搜索等仅登录可用的功能；需要 Codex 已登录。"
-                  >
-                    <input
-                      aria-label="保持 Codex 登录态"
-                      checked={codexKeepLoginState}
-                      className="h-3.5 w-3.5 shrink-0 accent-stone-900"
-                      disabled={!settingsQuery.data || writing || saveCodexLoginMutation.isPending}
-                      onChange={(event) => saveCodexLoginMutation.mutate(event.target.checked)}
-                      type="checkbox"
-                    />
-                    保持 Codex 登录态
-                    <span className="font-normal text-stone-400">（保留联网搜索，默认关闭）</span>
-                  </label>
-                  {codexLoginWarning ? (
-                    <p
-                      className="mt-2 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px] leading-4 text-amber-900"
-                      role="status"
+                <>
+                  <div className="mt-2.5 grid gap-1.5 border-t border-stone-200 pt-2.5">
+                    <label
+                      className="text-[12px] font-semibold text-stone-700"
+                      htmlFor="codex-default-model-picker"
                     >
-                      {codexLoginWarning}
+                      Codex 默认模型
+                    </label>
+                    <select
+                      aria-label="Codex 默认模型"
+                      className="h-8 w-full max-w-sm rounded-md border border-stone-200 bg-white px-2.5 font-mono text-[11px] font-normal text-stone-800 outline-none focus:border-blue-400 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
+                      disabled={Boolean(capabilityDisabledReason) || writing}
+                      id="codex-default-model-picker"
+                      onChange={(event) => setCodexDefaultModel(event.target.value || null)}
+                      value={codexDefaultModel ?? ""}
+                    >
+                      <option value="">不覆盖（沿用当前配置）</option>
+                      {cursorModelsQuery.isPending ? (
+                        <option disabled value="__loading">正在加载可用模型…</option>
+                      ) : null}
+                      {cursorModels.map((model) => (
+                        <option key={model} value={model}>{model}</option>
+                      ))}
+                      {codexDefaultModel !== null && !cursorModels.includes(codexDefaultModel) ? (
+                        <option disabled value={codexDefaultModel}>
+                          {codexDefaultModel}（已不可用，请重新选择）
+                        </option>
+                      ) : null}
+                    </select>
+                    <p className="text-[11px] leading-5 text-stone-500">
+                      仅在点击“写入配置”时应用；选择“不覆盖”会沿用现有 Codex 配置逻辑。
                     </p>
-                  ) : null}
-                </div>
+                  </div>
+                  <div className="mt-2.5 border-t border-stone-200 pt-2.5">
+                    <label
+                      className="inline-flex cursor-pointer items-center gap-2 text-[12px] font-semibold text-stone-700"
+                      title="写入配置时让 Codex 继续使用自己的 ChatGPT 登录，保留联网搜索等仅登录可用的功能；需要 Codex 已登录。"
+                    >
+                      <input
+                        aria-label="保持 Codex 登录态"
+                        checked={codexKeepLoginState}
+                        className="h-3.5 w-3.5 shrink-0 accent-stone-900"
+                        disabled={!settingsQuery.data || writing || saveCodexLoginMutation.isPending}
+                        onChange={(event) => saveCodexLoginMutation.mutate(event.target.checked)}
+                        type="checkbox"
+                      />
+                      保持 Codex 登录态
+                      <span className="font-normal text-stone-400">（保留联网搜索，默认关闭）</span>
+                    </label>
+                    {codexLoginWarning ? (
+                      <p
+                        className="mt-2 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px] leading-4 text-amber-900"
+                        role="status"
+                      >
+                        {codexLoginWarning}
+                      </p>
+                    ) : null}
+                  </div>
+                </>
               ) : null}
               {clientConfigWriteHint(client.client_key) ? (
                 <p className="mt-2 text-[11px] leading-5 text-stone-500">

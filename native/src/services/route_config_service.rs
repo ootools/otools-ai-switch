@@ -191,9 +191,39 @@ impl RouteConfigService {
         platform: &str,
         client_keys: Option<&[String]>,
     ) -> Result<Vec<ConfigWriteOutcome>, AppError> {
+        Self::write_configs_with_codex_default_model(
+            paths,
+            pool,
+            runtime,
+            base_url,
+            platform,
+            client_keys,
+            None,
+        )
+        .await
+    }
+
+    pub async fn write_configs_with_codex_default_model(
+        paths: &AppPaths,
+        pool: &SqlitePool,
+        runtime: &ConfigWriteRuntimeState,
+        base_url: &str,
+        platform: &str,
+        client_keys: Option<&[String]>,
+        codex_default_model: Option<&str>,
+    ) -> Result<Vec<ConfigWriteOutcome>, AppError> {
         let home = resolve_home_dir()?;
-        Self::write_configs_for_home(paths, pool, runtime, base_url, platform, &home, client_keys)
-            .await
+        Self::write_configs_for_home_with_codex_default_model(
+            paths,
+            pool,
+            runtime,
+            base_url,
+            platform,
+            &home,
+            client_keys,
+            codex_default_model,
+        )
+        .await
     }
 
     pub(crate) async fn write_configs_for_home(
@@ -205,6 +235,29 @@ impl RouteConfigService {
         home: &Path,
         client_keys: Option<&[String]>,
     ) -> Result<Vec<ConfigWriteOutcome>, AppError> {
+        Self::write_configs_for_home_with_codex_default_model(
+            paths,
+            pool,
+            runtime,
+            base_url,
+            platform,
+            home,
+            client_keys,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn write_configs_for_home_with_codex_default_model(
+        paths: &AppPaths,
+        pool: &SqlitePool,
+        runtime: &ConfigWriteRuntimeState,
+        base_url: &str,
+        platform: &str,
+        home: &Path,
+        client_keys: Option<&[String]>,
+        codex_default_model: Option<&str>,
+    ) -> Result<Vec<ConfigWriteOutcome>, AppError> {
         let base_url = normalize_base_url(base_url)?;
         let platform = PlatformId::parse(platform)?;
         PlatformCapabilityService::require(platform, PlatformOperation::ConfigWrite)?;
@@ -214,12 +267,6 @@ impl RouteConfigService {
 
         let existing_route_proxy_key =
             RouteProxyKeyRepository::get_existing_platform_key(pool, platform_key).await?;
-        let route_proxy_key = RouteProxyKeyRepository::ensure_platform_key(
-            pool,
-            platform_key,
-            &generate_route_proxy_key(),
-        )
-        .await?;
 
         let claude_env = Self::resolve_claude_env_plan(paths, pool, platform).await?;
         let requires_client_models = adapters
@@ -227,6 +274,25 @@ impl RouteConfigService {
             .any(|adapter| adapter.requires_client_models());
         let client_models =
             Self::resolve_models_for_config_input(pool, platform, requires_client_models).await?;
+        let includes_codex = adapters
+            .iter()
+            .any(|adapter| adapter.client_key() == "codex");
+        if let Some(model) = codex_default_model.filter(|_| includes_codex) {
+            if !client_models.iter().any(|candidate| candidate.id == model) {
+                return Err(AppError::Validation {
+                    code: "config.codex_default_model_unavailable",
+                    message: "The selected Codex model is no longer available".to_string(),
+                    details: Some(model.to_string()),
+                    recoverable: true,
+                });
+            }
+        }
+        let route_proxy_key = RouteProxyKeyRepository::ensure_platform_key(
+            pool,
+            platform_key,
+            &generate_route_proxy_key(),
+        )
+        .await?;
         if requires_client_models && client_models.is_empty() {
             // A models-less provider is unselectable in ZCode, so writing one
             // would report success and leave a dead entry.
@@ -275,6 +341,11 @@ impl RouteConfigService {
                 claude_env: claude_env.clone(),
                 client_models: client_models.clone(),
                 codex_keep_login_state,
+                codex_default_model: if client_key == "codex" {
+                    codex_default_model.map(str::to_string)
+                } else {
+                    None
+                },
             };
             let requests = adapters_for_write(adapter.clone())?.into_iter().map(|write_adapter| ConfigWriteRequest {
                 adapter: write_adapter,
@@ -423,6 +494,7 @@ impl RouteConfigService {
                     client_models,
                     codex_keep_login_state: Self::resolve_codex_keep_login_state(paths, parsed)
                         .await,
+                    codex_default_model: None,
                 },
             });
         }
@@ -456,12 +528,39 @@ impl RouteConfigService {
         platform: &str,
         client_keys: Option<&[String]>,
     ) -> bool {
+        Self::config_write_is_stale_with_codex_default_model(
+            paths,
+            pool,
+            base_url,
+            platform,
+            client_keys,
+            None,
+        )
+        .await
+    }
+
+    pub async fn config_write_is_stale_with_codex_default_model(
+        paths: &AppPaths,
+        pool: &SqlitePool,
+        base_url: &str,
+        platform: &str,
+        client_keys: Option<&[String]>,
+        codex_default_model: Option<&str>,
+    ) -> bool {
         let home = match resolve_home_dir() {
             Ok(home) => home,
             Err(_) => return false,
         };
-        Self::config_write_is_stale_for_home(paths, pool, base_url, platform, &home, client_keys)
-            .await
+        Self::config_write_is_stale_for_home_with_codex_default_model(
+            paths,
+            pool,
+            base_url,
+            platform,
+            &home,
+            client_keys,
+            codex_default_model,
+        )
+        .await
     }
 
     pub(crate) async fn config_write_is_stale_for_home(
@@ -472,9 +571,38 @@ impl RouteConfigService {
         home: &Path,
         client_keys: Option<&[String]>,
     ) -> bool {
-        Self::rendered_config_differs(paths, pool, base_url, platform, home, client_keys)
-            .await
-            .unwrap_or(false)
+        Self::config_write_is_stale_for_home_with_codex_default_model(
+            paths,
+            pool,
+            base_url,
+            platform,
+            home,
+            client_keys,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn config_write_is_stale_for_home_with_codex_default_model(
+        paths: &AppPaths,
+        pool: &SqlitePool,
+        base_url: &str,
+        platform: &str,
+        home: &Path,
+        client_keys: Option<&[String]>,
+        codex_default_model: Option<&str>,
+    ) -> bool {
+        Self::rendered_config_differs(
+            paths,
+            pool,
+            base_url,
+            platform,
+            home,
+            client_keys,
+            codex_default_model,
+        )
+        .await
+        .unwrap_or(false)
     }
 
     async fn rendered_config_differs(
@@ -484,6 +612,7 @@ impl RouteConfigService {
         platform: &str,
         home: &Path,
         client_keys: Option<&[String]>,
+        codex_default_model: Option<&str>,
     ) -> Result<bool, AppError> {
         let base_url = normalize_base_url(base_url)?;
         let platform = PlatformId::parse(platform)?;
@@ -525,6 +654,11 @@ impl RouteConfigService {
                     claude_env: claude_env.clone(),
                     client_models: client_models.clone(),
                     codex_keep_login_state,
+                    codex_default_model: if adapter.client_key() == "codex" {
+                        codex_default_model.map(str::to_string)
+                    } else {
+                        None
+                    },
                 };
                 let Ok(rendered) = adapter.render(&path, Some(&existing), &input) else { continue; };
                 if config_content_differs(&existing, &rendered) { return Ok(true); }
@@ -565,6 +699,7 @@ impl RouteConfigService {
                 claude_env,
                 client_models,
                 codex_keep_login_state: Self::resolve_codex_keep_login_state(paths, platform).await,
+                codex_default_model: None,
             },
         };
         if DirectModeService::has_direct(pool, request.adapter.client_key()).await? {
@@ -3896,6 +4031,79 @@ command = "npx"
     }
 
     #[tokio::test]
+    async fn write_config_rejects_codex_default_model_missing_from_current_catalog() {
+        let fixture = ServiceFixture::new().await;
+        seed_codex_pool_member(&fixture.pool, "gpt-5.6-sol").await;
+        let clients = vec!["codex".to_string()];
+        RouteConfigService::write_configs_for_home(
+            &fixture.paths,
+            &fixture.pool,
+            &fixture.runtime,
+            BASE_URL,
+            "codex",
+            &fixture.home,
+            Some(&clients),
+        )
+        .await
+        .expect("initial config write");
+        let codex_path = fixture.home.join(".codex/config.toml");
+        let before = tokio::fs::read(&codex_path).await.expect("read existing config");
+
+        let error = RouteConfigService::write_configs_for_home_with_codex_default_model(
+            &fixture.paths,
+            &fixture.pool,
+            &fixture.runtime,
+            BASE_URL,
+            "codex",
+            &fixture.home,
+            Some(&clients),
+            Some("removed-model"),
+        )
+        .await
+        .expect_err("model absent from current catalog must be rejected");
+
+        assert!(matches!(
+            error,
+            AppError::Validation {
+                code: "config.codex_default_model_unavailable",
+                recoverable: true,
+                ..
+            }
+        ));
+        assert_eq!(tokio::fs::read(&codex_path).await.expect("read config"), before);
+    }
+
+    #[tokio::test]
+    async fn rejected_codex_default_model_does_not_leave_a_new_proxy_key() {
+        let fixture = ServiceFixture::new().await;
+        seed_codex_pool_member(&fixture.pool, "gpt-5.6-sol").await;
+
+        let error = RouteConfigService::write_configs_for_home_with_codex_default_model(
+            &fixture.paths,
+            &fixture.pool,
+            &fixture.runtime,
+            BASE_URL,
+            "codex",
+            &fixture.home,
+            Some(&["codex".to_string()]),
+            Some("removed-model"),
+        )
+        .await
+        .expect_err("model absent from current catalog must be rejected");
+
+        assert!(matches!(
+            error,
+            AppError::Validation {
+                code: "config.codex_default_model_unavailable",
+                ..
+            }
+        ));
+        assert!(RouteProxyKeyRepository::get_existing_platform_key(&fixture.pool, "codex")
+            .await
+            .expect("platform key")
+            .is_none());
+    }
+    #[tokio::test]
     async fn codex_config_writes_the_selected_models_top_reasoning_effort() {
         let fixture = ServiceFixture::new().await;
         seed_codex_pool_member(&fixture.pool, "gpt-5.6-sol").await;
@@ -4099,6 +4307,63 @@ model_provider = "ai-switch"
 
         assert!(
             RouteConfigService::config_write_is_stale_for_home(
+                &fixture.paths,
+                &fixture.pool,
+                BASE_URL,
+                "codex",
+                &fixture.home,
+                Some(&clients),
+            )
+            .await
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_check_uses_codex_default_model_override() {
+        let fixture = ServiceFixture::new().await;
+        seed_codex_pool_member(&fixture.pool, "gpt-5.6-sol").await;
+        seed_codex_pool_member(&fixture.pool, "gpt-5.5").await;
+        let clients = vec!["codex".to_string()];
+
+        RouteConfigService::write_configs_for_home_with_codex_default_model(
+            &fixture.paths,
+            &fixture.pool,
+            &fixture.runtime,
+            BASE_URL,
+            "codex",
+            &fixture.home,
+            Some(&clients),
+            Some("gpt-5.5"),
+        )
+        .await
+        .expect("write explicit model");
+
+        assert!(
+            !RouteConfigService::config_write_is_stale_for_home_with_codex_default_model(
+                &fixture.paths,
+                &fixture.pool,
+                BASE_URL,
+                "codex",
+                &fixture.home,
+                Some(&clients),
+                Some("gpt-5.5"),
+            )
+            .await
+        );
+        assert!(
+            RouteConfigService::config_write_is_stale_for_home_with_codex_default_model(
+                &fixture.paths,
+                &fixture.pool,
+                BASE_URL,
+                "codex",
+                &fixture.home,
+                Some(&clients),
+                Some("gpt-5.6-sol"),
+            )
+            .await
+        );
+        assert!(
+            !RouteConfigService::config_write_is_stale_for_home(
                 &fixture.paths,
                 &fixture.pool,
                 BASE_URL,

@@ -219,6 +219,7 @@ mod tests {
             route_proxy_key_aliases: Vec::new(),
             claude_env: ClaudeEnvPlan::default(),
             codex_keep_login_state: false,
+            codex_default_model: None,
             client_models: models
                 .iter()
                 .map(|id| ClientModel {

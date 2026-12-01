@@ -106,6 +106,8 @@ pub struct RouteConfigInput {
     /// login-gated features keep working behind the gateway. Defaults to off
     /// for every other client and every existing caller.
     pub codex_keep_login_state: bool,
+    /// Codex only. A page-local model selection to apply on the next config write.
+    pub codex_default_model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -476,6 +478,7 @@ mod tests {
             route_proxy_key_aliases: Vec::new(),
             claude_env: ClaudeEnvPlan::default(),
             codex_keep_login_state: false,
+            codex_default_model: None,
             client_models: Vec::new(),
         }
     }

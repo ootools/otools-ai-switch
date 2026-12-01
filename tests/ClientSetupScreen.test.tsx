@@ -248,8 +248,9 @@ function setup(
     onFocusConsumed?: () => void;
   } = {},
 ) {
-  return render(
-    <QueryClientProvider client={createQueryClient()}>
+  const queryClient = createQueryClient();
+  const view = render(
+    <QueryClientProvider client={queryClient}>
       <ClientSetupScreen
         focus={overrides.focus ?? null}
         onOpenAccounts={overrides.onOpenAccounts}
@@ -257,6 +258,7 @@ function setup(
       />
     </QueryClientProvider>,
   );
+  return { ...view, queryClient };
 }
 
 describe("ClientSetupScreen", () => {
@@ -459,6 +461,92 @@ describe("ClientSetupScreen", () => {
         }),
       );
     });
+  });
+
+  it("renders the Codex default-model picker and passes an explicit choice to stale-check and write", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listRouteProxyModels).mockResolvedValue([
+      { id: "gpt-codex-a" },
+      { id: "gpt-codex-b" },
+    ] as never);
+    setup();
+
+    const picker = await screen.findByRole("combobox", { name: "Codex 默认模型" });
+    expect(picker).toHaveValue("");
+    expect(within(picker).getByRole("option", { name: "不覆盖（沿用当前配置）" })).toBeInTheDocument();
+    expect(within(picker).getByRole("option", { name: "gpt-codex-a" })).toBeInTheDocument();
+    expect(within(picker).getByRole("option", { name: "gpt-codex-b" })).toBeInTheDocument();
+
+    await user.selectOptions(picker, "gpt-codex-b");
+    await waitFor(() =>
+      expect(routeConfigWriteIsStale).toHaveBeenCalledWith(
+        "http://127.0.0.1:43111",
+        "codex",
+        ["codex"],
+        "gpt-codex-b",
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: /一键写入/ }));
+    await waitFor(() =>
+      expect(writeRouteProxyConfigs).toHaveBeenCalledWith(
+        "http://127.0.0.1:43111",
+        "codex",
+        ["codex"],
+        "gpt-codex-b",
+      ),
+    );
+  });
+
+  it("keeps a selected Codex model visible and selected after the catalog removes it", async () => {
+    const user = userEvent.setup();
+    let catalogVersion = 0;
+    vi.mocked(listRouteProxyModels).mockImplementation(async () => {
+      catalogVersion += 1;
+      return (catalogVersion === 1
+        ? [{ id: "gpt-codex-current" }, { id: "gpt-codex-removed" }]
+        : [{ id: "gpt-codex-current" }]) as never;
+    });
+    const { queryClient } = setup();
+
+    const picker = await screen.findByRole("combobox", { name: "Codex 默认模型" });
+    await user.selectOptions(picker, "gpt-codex-removed");
+    await queryClient.invalidateQueries({ queryKey: ["route-proxy-models", "codex"] });
+
+    const unavailableOption = await within(picker).findByRole("option", {
+      name: "gpt-codex-removed（已不可用，请重新选择）",
+    });
+    expect(unavailableOption).toBeDisabled();
+    expect(picker).toHaveValue("gpt-codex-removed");
+    await user.click(screen.getByRole("button", { name: /一键写入/ }));
+    await waitFor(() =>
+      expect(writeRouteProxyConfigs).toHaveBeenCalledWith(
+        "http://127.0.0.1:43111",
+        "codex",
+        ["codex"],
+        "gpt-codex-removed",
+      ),
+    );
+  });
+
+  it("does not pass the Codex default-model draft when writing a non-Codex group", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listRouteProxyModels).mockResolvedValue([{ id: "gpt-codex-a" }] as never);
+    setup();
+
+    const picker = await screen.findByRole("combobox", { name: "Codex 默认模型" });
+    await user.selectOptions(picker, "gpt-codex-a");
+    await user.click(screen.getByRole("checkbox", { name: "写入 Codex CLI" }));
+    await user.click(screen.getByRole("checkbox", { name: "写入 Claude Code" }));
+    await user.click(screen.getByRole("button", { name: /一键写入/ }));
+
+    await waitFor(() =>
+      expect(writeRouteProxyConfigs).toHaveBeenCalledWith(
+        "http://127.0.0.1:43111",
+        "claude",
+        ["claude_code"],
+      ),
+    );
+    expect(writeRouteProxyConfigs).toHaveBeenCalledTimes(1);
   });
 
   it("offers Cursor as a manual IDE setup without treating it as configured", async () => {
