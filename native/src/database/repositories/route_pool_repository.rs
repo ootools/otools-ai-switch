@@ -1612,6 +1612,8 @@ mod tests {
         crate::database::run_migrations(&pool).await.unwrap();
         let defaults = vec![
             "gpt-6-astra".to_string(),
+            "gpt-6.2-astra".to_string(),
+            "gpt-6.2-sol".to_string(),
             "gpt-5.6-sol".to_string(),
             "gpt-5.6-terra".to_string(),
             "gpt-5.6-luna".to_string(),

@@ -22260,6 +22260,8 @@ data: [DONE]\n\n";
             official_ids,
             vec![
                 "openai/gpt-6-astra",
+                "openai/gpt-6.2-astra",
+                "openai/gpt-6.2-sol",
                 "openai/gpt-5.6-sol",
                 "openai/gpt-5.6-terra",
                 "openai/gpt-5.6-luna",
@@ -22746,6 +22748,8 @@ data: [DONE]\n\n";
             models,
             vec![
                 "gpt-6-astra",
+                "gpt-6.2-astra",
+                "gpt-6.2-sol",
                 "gpt-5.6-sol",
                 "gpt-5.6-terra",
                 "gpt-5.6-luna",
