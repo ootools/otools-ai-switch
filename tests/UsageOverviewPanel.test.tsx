@@ -491,58 +491,6 @@ describe("UsageOverviewPanel", () => {
     expect(vi.mocked(getUsageOverview).mock.calls.length).toBe(settled);
   });
 
-  it("labels each row with its source", async () => {
-    vi.mocked(getUsageOverview).mockResolvedValue(
-      overviewFixture({
-        rows: [
-          rowFixture({ id: "a", source: "matched" }),
-          rowFixture({ id: "b", source: "session_only", account_name: null }),
-          rowFixture({ id: "c", source: "proxy_only" }),
-        ],
-        row_count: 3,
-      }),
-    );
-
-    renderPanel();
-
-    expect(await screen.findByText("匹配")).toBeInTheDocument();
-    expect(screen.getByText("仅会话")).toBeInTheDocument();
-    expect(screen.getByText("仅代理")).toBeInTheDocument();
-  });
-
-  it("shows a status chip only on a failed row", async () => {
-    vi.mocked(getUsageOverview).mockResolvedValue(
-      overviewFixture({
-        rows: [
-          rowFixture({ id: "ok", status: "200", success: true }),
-          rowFixture({ id: "bad", status: "401", success: false }),
-        ],
-        row_count: 2,
-      }),
-    );
-
-    renderPanel();
-
-    // A transcript row has no HTTP status at all, so a permanent status column
-    // would be mostly blank; only failures earn a chip.
-    expect(await screen.findByText("401")).toBeInTheDocument();
-    expect(screen.queryByText("200")).not.toBeInTheDocument();
-  });
-
-  it("marks rows that never went through the proxy", async () => {
-    vi.mocked(getUsageOverview).mockResolvedValue(
-      overviewFixture({
-        rows: [rowFixture({ source: "session_only", account_name: null, account_id: null })],
-        // Drop the group fixture so 未经代理 can only come from the row.
-        groups: { by_model: [], by_platform: [], by_account: [], by_source: [] },
-      }),
-    );
-
-    renderPanel();
-
-    expect(await screen.findByText("未经代理")).toBeInTheDocument();
-  });
-
   it("states how complete the totals are", async () => {
     renderPanel();
 
@@ -560,123 +508,6 @@ describe("UsageOverviewPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: "累计" }));
 
     await waitFor(() => expect(getUsageOverview).toHaveBeenLastCalledWith(null, 1, 20, null));
-  });
-
-  it("pages within the panel", async () => {
-    vi.mocked(getUsageOverview).mockResolvedValue(
-      overviewFixture({ row_count: 42, page: 1, page_size: 20 }),
-    );
-
-    renderPanel();
-    expect(await screen.findByText("1/3")).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "下一页" }));
-
-    await waitFor(() =>
-      expect(getUsageOverview).toHaveBeenLastCalledWith(expect.any(String), 2, 20, null),
-    );
-  });
-
-  it("expands one request into a detail panel and collapses it again", async () => {
-    vi.mocked(getUsageOverview).mockResolvedValue(
-      overviewFixture({
-        rows: [
-          rowFixture({
-            metadata_json: JSON.stringify({
-              path: "/v1/messages",
-              target_url: "https://api.anthropic.com/v1/messages",
-              status: 200,
-              success: true,
-              duration_ms: 1842,
-              trace_id: "trace-1",
-              requested_model: "claude-opus-5",
-              upstream_model: "opus-upstream",
-              response_body: '{"id":"msg_a"}',
-            }),
-          }),
-        ],
-      }),
-    );
-
-    renderPanel();
-    const toggle = await screen.findByRole("button", { name: "查看请求 row-1 详情" });
-    expect(screen.queryByLabelText("请求 row-1 详情")).not.toBeInTheDocument();
-
-    await userEvent.click(toggle);
-
-    const detail = await screen.findByLabelText("请求 row-1 详情");
-    expect(within(detail).getByText("请求详情")).toBeInTheDocument();
-    expect(within(detail).getByText("Team Account")).toBeInTheDocument();
-    expect(within(detail).getByText("cred-1")).toBeInTheDocument();
-    // Exact token counts: the row itself only shows a compacted total.
-    expect(within(detail).getByText("120")).toBeInTheDocument();
-    expect(within(detail).getByText("30")).toBeInTheDocument();
-    expect(within(detail).getByText("$0.004200（上游价格）")).toBeInTheDocument();
-    expect(within(detail).getByText("1842 ms")).toBeInTheDocument();
-    expect(within(detail).getByText("claude-opus-5 → opus-upstream")).toBeInTheDocument();
-    expect(within(detail).getByText(/"trace_id": "trace-1"/)).toBeInTheDocument();
-    expect(within(detail).getByText(/"id": "msg_a"/)).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "隐藏请求 row-1 详情" }));
-
-    expect(screen.queryByLabelText("请求 row-1 详情")).not.toBeInTheDocument();
-  });
-
-  it("shows the raw metadata when it cannot be parsed", async () => {
-    vi.mocked(getUsageOverview).mockResolvedValue(
-      overviewFixture({ rows: [rowFixture({ metadata_json: "{bad json" })] }),
-    );
-
-    renderPanel();
-    await userEvent.click(await screen.findByRole("button", { name: "查看请求 row-1 详情" }));
-
-    const detail = await screen.findByLabelText("请求 row-1 详情");
-    expect(
-      within(detail).getByText("metadata_json 无法解析，显示原始内容。"),
-    ).toBeInTheDocument();
-    expect(within(detail).getByText("{bad json")).toBeInTheDocument();
-  });
-
-  it("says why a transcript-only request has no proxy metadata", async () => {
-    vi.mocked(getUsageOverview).mockResolvedValue(
-      overviewFixture({
-        rows: [
-          rowFixture({
-            source: "session_only",
-            account_id: null,
-            account_name: null,
-            source_label: null,
-            path: null,
-            status: null,
-            metadata_json: null,
-          }),
-        ],
-      }),
-    );
-
-    renderPanel();
-    await userEvent.click(await screen.findByRole("button", { name: "查看请求 row-1 详情" }));
-
-    const detail = await screen.findByLabelText("请求 row-1 详情");
-    // An empty panel would read as a load failure rather than as an absence.
-    expect(within(detail).getByText(/没有经过本代理/)).toBeInTheDocument();
-    expect(within(detail).getByText("成功")).toBeInTheDocument();
-  });
-
-  it("keeps only one detail panel open at a time", async () => {
-    vi.mocked(getUsageOverview).mockResolvedValue(
-      overviewFixture({
-        rows: [rowFixture({ id: "a" }), rowFixture({ id: "b" })],
-        row_count: 2,
-      }),
-    );
-
-    renderPanel();
-    await userEvent.click(await screen.findByRole("button", { name: "查看请求 a 详情" }));
-    await userEvent.click(screen.getByRole("button", { name: "查看请求 b 详情" }));
-
-    expect(await screen.findByLabelText("请求 b 详情")).toBeInTheDocument();
-    expect(screen.queryByLabelText("请求 a 详情")).not.toBeInTheDocument();
   });
 
   it("reports a failure instead of rendering zeros", async () => {
@@ -729,5 +560,23 @@ describe("UsageOverviewPanel", () => {
         cache_write_per_mtok: 2.5,
       },
     }));
+  });
+
+  it("keeps only aggregate numbers and links request inspection to the log page", async () => {
+    const onOpenLog = vi.fn();
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <UsageOverviewPanel onOpenLog={onOpenLog} standalone />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("1.1万");
+    expect(screen.queryByText("请求列表")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /查看请求 row-1 详情/ })).not.toBeInTheDocument();
+    // The aggregate count stays, but the per-call rows live on the log page.
+    const link = screen.getByRole("button", { name: /请求日志.*1 条/ });
+    expect(link).toBeInTheDocument();
+    await userEvent.click(link);
+    expect(onOpenLog).toHaveBeenCalledTimes(1);
   });
 });

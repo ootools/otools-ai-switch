@@ -316,12 +316,23 @@ export function getUsageOverview(
   page: number,
   pageSize: number,
   until?: string | null,
+  includeSessionOnly = true,
+  clientKey?: string | null,
+  accountKey?: string | null,
 ): Promise<UsageOverview> {
   return invoke("get_usage_overview", {
     since: since ?? null,
     until: until ?? null,
     page,
     page_size: pageSize,
+    // Direct CLI calls are opt-in for the log page; omitting the flag keeps
+    // the Stats totals over the whole window.
+    include_session_only: includeSessionOnly,
+    // A blank filter means "all agents"; the backend treats null as no filter.
+    client_key: clientKey?.trim() || null,
+    // Stable credential id from the request log. The account dropdown is built
+    // from the same window before this filter narrows the rows.
+    account_key: accountKey?.trim() || null,
     // The chart's buckets are cut at *this* client's midnight. `since` is already
     // computed from this calendar, so letting the server use its own offset
     // instead sliced the first and last bucket at a different instant and shifted

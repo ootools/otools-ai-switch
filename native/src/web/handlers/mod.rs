@@ -618,10 +618,31 @@ pub async fn dispatch_command(
             // buckets cut at its midnight rather than the server's.
             let utc_offset_minutes = optional_i64_arg(&args, "utc_offset_minutes")?
                 .and_then(|value| i32::try_from(value).ok());
+            // The log page hides direct CLI calls by default; absent means the
+            // full window so older callers and the Stats page keep every row.
+            let include_session_only = args
+                .get("include_session_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            // Absent or blank means every agent; the log page sends the exact
+            // client key recorded on the gateway route.
+            let client_key = optional_string_arg(&args, "client_key")?;
+            // Stable credential id from the request log, or the synthetic key
+            // for requests with no account. Blank means every account.
+            let account_key = optional_string_arg(&args, "account_key")?;
             to_value(
-                get_usage_overview_core(&state.pool, since, page, page_size, utc_offset_minutes)
-                    .await
-                    .map_err(to_error)?,
+                get_usage_overview_core(
+                    &state.pool,
+                    since,
+                    page,
+                    page_size,
+                    utc_offset_minutes,
+                    include_session_only,
+                    client_key,
+                    account_key,
+                )
+                .await
+                .map_err(to_error)?,
             )
         }
         "get_traffic_replay_events" => {

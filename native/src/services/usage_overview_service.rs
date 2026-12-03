@@ -241,12 +241,28 @@ pub struct UsageOverviewIntegrity {
     pub unmatchable_proxy_row_count: i64,
 }
 
+/// One selectable account in the log page's account filter.
+///
+/// `key` is the stable credential id recorded on the request, not the display
+/// name: accounts get renamed and deleted, while past requests keep pointing
+/// at the id they actually used. Rows written before that link existed (or
+/// whose account was deleted) fall back to a `name:` key so they stay filterable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageAccountOption {
+    pub key: String,
+    pub label: String,
+    pub request_count: i64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageOverview {
     pub totals: UsageOverviewTotals,
     pub speed: UsageOverviewSpeed,
     pub rows: Vec<UsageOverviewRow>,
     pub groups: UsageOverviewGroups,
+    /// Options for the account filter, computed before the account filter is
+    /// applied so choosing one does not hide the other accounts from the list.
+    pub account_options: Vec<UsageAccountOption>,
     pub series: UsageTrendSeries,
     pub row_count: i64,
     pub page: i64,
@@ -552,6 +568,132 @@ pub fn summarize(rows: &[UsageOverviewRow]) -> UsageOverviewTotals {
         totals.absorb(row);
     }
     totals
+}
+
+/// Which agent made the request, for the log page's agent filter.
+///
+/// Proxied rows carry the exact `client_key` written by the route (a suffix on
+/// the gateway key, e.g. `claude_code`). A direct CLI session never touched the
+/// route, so its transcript only knows the provider family — map that to the
+/// canonical CLI key rather than inventing a more precise identity.
+fn row_client_key(row: &UsageOverviewRow) -> Option<String> {
+    if let Some(json) = row.metadata_json.as_deref() {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(json) {
+            if let Some(key) = value.get("client_key").and_then(serde_json::Value::as_str) {
+                let key = key.trim();
+                if !key.is_empty() && key != "unknown" {
+                    return Some(key.to_string());
+                }
+            }
+        }
+    }
+    match row.provider.as_str() {
+        "codex" => Some("codex".to_string()),
+        "claude" => Some("claude_code".to_string()),
+        _ => None,
+    }
+}
+
+/// Synthetic key for requests with no owning credential (direct CLI sessions).
+pub const UNASSIGNED_ACCOUNT_KEY: &str = "__unassigned__";
+const NAMED_ACCOUNT_PREFIX: &str = "name:";
+
+/// Stable filter key for the account that actually handled a request.
+///
+/// Prefer the credential id: the display name can be renamed or reused, while
+/// the id on `usage_events.route_credential_id` never changes. Older rows and
+/// deleted accounts still carry the name in metadata, so those get a `name:`
+/// key rather than silently disappearing from the filter.
+fn row_account_filter_key(row: &UsageOverviewRow) -> Option<String> {
+    if let Some(id) = row
+        .account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return Some(id.to_string());
+    }
+    row.account_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|name| format!("{NAMED_ACCOUNT_PREFIX}{name}"))
+}
+
+fn row_account_label(row: &UsageOverviewRow) -> String {
+    row.account_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            row.account_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| NO_ACCOUNT_LABEL.to_string())
+}
+
+/// Account options for the current time/agent/direct window.
+///
+/// Built before the account filter narrows `rows`, so the dropdown keeps every
+/// account that has traffic in this window even after one of them is selected.
+fn account_options(rows: &[UsageOverviewRow]) -> Vec<UsageAccountOption> {
+    let mut buckets: HashMap<String, (String, i64)> = HashMap::new();
+    for row in rows {
+        let key = row_account_filter_key(row)
+            .unwrap_or_else(|| UNASSIGNED_ACCOUNT_KEY.to_string());
+        let entry = buckets.entry(key).or_insert_with(|| {
+            let label = if row_account_filter_key(row).is_none() {
+                NO_ACCOUNT_LABEL.to_string()
+            } else {
+                row_account_label(row)
+            };
+            (label, 0)
+        });
+        entry.1 += 1;
+    }
+
+    let mut options: Vec<UsageAccountOption> = buckets
+        .into_iter()
+        .map(|(key, (label, request_count))| UsageAccountOption {
+            key,
+            label,
+            request_count,
+        })
+        .collect();
+
+    // Two credentials can share a display name. Keep their ids visible only
+    // in that case, so the common case stays a clean account name.
+    let mut label_counts: HashMap<String, usize> = HashMap::new();
+    for option in &options {
+        *label_counts.entry(option.label.clone()).or_default() += 1;
+    }
+    for option in &mut options {
+        if label_counts.get(&option.label).copied().unwrap_or(0) > 1
+            && option.key != UNASSIGNED_ACCOUNT_KEY
+        {
+            let suffix = option
+                .key
+                .strip_prefix(NAMED_ACCOUNT_PREFIX)
+                .unwrap_or(&option.key)
+                .chars()
+                .take(8)
+                .collect::<String>();
+            let label = std::mem::take(&mut option.label);
+            option.label = format!("{label} · {suffix}");
+        }
+    }
+    options.sort_by(|left, right| {
+        right
+            .request_count
+            .cmp(&left.request_count)
+            .then_with(|| left.label.cmp(&right.label))
+            .then_with(|| left.key.cmp(&right.key))
+    });
+    options
 }
 
 /// Label for the "source" grouping dimension.
@@ -947,6 +1089,9 @@ pub async fn build_usage_overview(
     page_size: i64,
     window: TimeWindow,
     utc_offset_minutes: Option<i32>,
+    include_session_only: bool,
+    client_key: Option<&str>,
+    account_key: Option<&str>,
 ) -> Result<UsageOverview, AppError> {
     let proxy_rows = RoutePoolRepository::list_request_events(pool, since).await?;
 
@@ -967,6 +1112,9 @@ pub async fn build_usage_overview(
         truncated,
         page,
         page_size,
+        include_session_only,
+        client_key,
+        account_key,
         // The chart's x-axis is the window the caller asked for, sliced at the
         // *caller's* midnight so its columns line up with the 当日 / 本周 presets
         // the UI computes from its own clock. Falling back to the server's offset
@@ -1002,6 +1150,9 @@ fn assemble_overview(
     truncated: bool,
     page: i64,
     page_size: i64,
+    include_session_only: bool,
+    client_key: Option<&str>,
+    account_key: Option<&str>,
     frame: TrendFrame,
 ) -> UsageOverview {
     // Only successes can double count: a failed request never produced an
@@ -1011,7 +1162,28 @@ fn assemble_overview(
         .filter(|row| resolve_proxy_response_id(row).is_none() && proxy_facts(row).success)
         .count() as i64;
 
-    let rows = merge_entries(session_entries, proxy_rows);
+    let mut rows = merge_entries(session_entries, proxy_rows);
+    // A transcript entry that never touched the proxy is a direct upstream call.
+    // The log page hides those by default so its pages and counts describe only
+    // traffic through this gateway; the flag is opt-in at the IPC boundary.
+    if !include_session_only {
+        rows.retain(|row| row.source != UsageRowSource::SessionOnly);
+    }
+    if let Some(wanted) = client_key.filter(|key| !key.trim().is_empty()) {
+        rows.retain(|row| row_client_key(row).as_deref() == Some(wanted));
+    }
+    // Capture the account list before narrowing by account. Otherwise selecting
+    // one account would leave the dropdown with a single option.
+    let account_options = account_options(&rows);
+    if let Some(wanted) = account_key.filter(|key| !key.trim().is_empty()) {
+        rows.retain(|row| {
+            if wanted == UNASSIGNED_ACCOUNT_KEY {
+                row_account_filter_key(row).is_none()
+            } else {
+                row_account_filter_key(row).as_deref() == Some(wanted)
+            }
+        });
+    }
     let totals = summarize(&rows);
     let speed = speed_stats(&rows);
     let groups = group_all(&rows);
@@ -1029,6 +1201,7 @@ fn assemble_overview(
         row_count: rows.len() as i64,
         rows: paginate(&rows, page, page_size),
         groups,
+        account_options,
         series,
         page,
         page_size,
@@ -1245,9 +1418,23 @@ mod tests {
             false,
             1,
             20,
+            true,
+            None,
+            None,
             test_frame(),
         );
-        let second = assemble_overview(Vec::new(), proxy_rows, 1_186, false, 2, 20, test_frame());
+        let second = assemble_overview(
+            Vec::new(),
+            proxy_rows,
+            1_186,
+            false,
+            2,
+            20,
+            true,
+            None,
+            None,
+            test_frame(),
+        );
 
         assert_eq!(first.rows.len(), 20, "one page of rows");
         assert_eq!(second.rows.len(), 5);
@@ -1282,6 +1469,9 @@ mod tests {
             false,
             1,
             20,
+            true,
+            None,
+            None,
             test_frame(),
         );
 
@@ -1299,7 +1489,18 @@ mod tests {
         failed.metadata_json =
             r#"{"path":"/v1/messages","status":524,"success":false}"#.to_string();
 
-        let overview = assemble_overview(Vec::new(), vec![failed], 0, false, 1, 20, test_frame());
+        let overview = assemble_overview(
+            Vec::new(),
+            vec![failed],
+            0,
+            false,
+            1,
+            20,
+            true,
+            None,
+            None,
+            test_frame(),
+        );
 
         assert_eq!(overview.integrity.unmatchable_proxy_row_count, 0);
     }
@@ -1597,6 +1798,166 @@ mod tests {
         assert_eq!(integrity.scanned_file_count, 1_186);
         assert_eq!(integrity.unmatchable_proxy_row_count, 4);
         assert!(!integrity.truncated);
+    }
+
+    #[test]
+    fn client_filter_uses_the_recorded_key_and_falls_back_to_the_transcript_provider() {
+        let mut codex = priced_proxy_row(0, Some("msg_codex"));
+        codex.metadata_json = r#"{"client_key":"codex","path":"/v1/responses"}"#.to_string();
+        let mut claude = priced_proxy_row(1, Some("msg_claude"));
+        claude.metadata_json =
+            r#"{"client_key":"claude_code","path":"/v1/messages"}"#.to_string();
+
+        for client in ["codex", "claude_code"] {
+            let filtered = assemble_overview(
+                Vec::new(),
+                vec![codex.clone(), claude.clone()],
+                10,
+                false,
+                1,
+                20,
+                true,
+                Some(client),
+                None,
+                test_frame(),
+            );
+            assert_eq!(filtered.row_count, 1, "one row per client key");
+            assert_eq!(filtered.rows[0].id, format!("proxy-{}", if client == "codex" { 0 } else { 1 }));
+        }
+
+        // A direct transcript has no metadata; its provider family is still
+        // enough to place it under the matching agent's filter.
+        let direct = assemble_overview(
+            vec![session_entry(None, "direct", 10)],
+            Vec::new(),
+            10,
+            false,
+            1,
+            20,
+            true,
+            Some("claude_code"),
+            None,
+            test_frame(),
+        );
+        assert_eq!(direct.row_count, 1);
+    }
+
+    #[test]
+    fn account_filter_uses_the_credential_id_and_keeps_every_option_visible() {
+        let first = priced_proxy_row(0, Some("msg_first"));
+        let mut second = priced_proxy_row(1, Some("msg_second"));
+        second.account_id = Some("cred-2".to_string());
+        second.account_name = Some("Second Account".to_string());
+        let proxy_rows = vec![first, second];
+
+        let all = assemble_overview(
+            Vec::new(),
+            proxy_rows.clone(),
+            0,
+            false,
+            1,
+            20,
+            true,
+            None,
+            None,
+            test_frame(),
+        );
+        assert_eq!(all.account_options.len(), 2);
+        assert!(all.account_options.iter().any(|option| {
+            option.key == "cred-1"
+                && option.label == "Team Account"
+                && option.request_count == 1
+        }));
+        assert!(all
+            .account_options
+            .iter()
+            .any(|option| option.key == "cred-2" && option.label == "Second Account"));
+
+        // An older row whose account row was deleted still has a name in its
+        // metadata, so it stays selectable via a `name:` key.
+        let mut deleted = priced_proxy_row(2, Some("msg_deleted"));
+        deleted.account_id = None;
+        deleted.account_name = Some("Deleted Account".to_string());
+        let named = assemble_overview(
+            Vec::new(),
+            vec![deleted],
+            0,
+            false,
+            1,
+            20,
+            true,
+            None,
+            None,
+            test_frame(),
+        );
+        assert_eq!(named.account_options[0].key, "name:Deleted Account");
+
+        let filtered = assemble_overview(
+            Vec::new(),
+            proxy_rows,
+            0,
+            false,
+            1,
+            20,
+            true,
+            None,
+            Some("cred-2"),
+            test_frame(),
+        );
+        assert_eq!(filtered.row_count, 1);
+        assert_eq!(filtered.rows[0].id, "proxy-1");
+        // The dropdown is computed before the filter, so picking one account
+        // does not erase the others from the list.
+        assert_eq!(filtered.account_options.len(), 2);
+
+        let direct = assemble_overview(
+            vec![session_entry(None, "direct", 10)],
+            Vec::new(),
+            0,
+            false,
+            1,
+            20,
+            true,
+            None,
+            Some(UNASSIGNED_ACCOUNT_KEY),
+            test_frame(),
+        );
+        assert_eq!(direct.row_count, 1);
+    }
+
+    #[test]
+    fn session_only_rows_can_be_excluded_from_the_assembled_window() {
+        let entries = vec![
+            session_entry(None, "direct-claude", 10),
+            session_entry(None, "direct-claude-2", 20),
+        ];
+        let proxy = vec![priced_proxy_row(0, Some("msg_gateway"))];
+        let with_direct = assemble_overview(
+            entries.clone(),
+            proxy.clone(),
+            10,
+            false,
+            1,
+            20,
+            true,
+            None,
+            None,
+            test_frame(),
+        );
+        let gateway_only = assemble_overview(
+            entries, proxy, 10, false, 1, 20, false, None, None, test_frame(),
+        );
+
+        assert_eq!(with_direct.row_count, 3);
+        assert_eq!(gateway_only.row_count, 1);
+        assert!(
+            gateway_only
+                .rows
+                .iter()
+                .all(|row| row.source != UsageRowSource::SessionOnly)
+        );
+        // Direct calls still count toward the full view when the toggle is on.
+        assert_eq!(with_direct.totals.request_count, 3);
     }
 
     fn session_entry(response_id: Option<&str>, model: &str, input: i64) -> SessionUsageEntry {

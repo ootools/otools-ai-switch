@@ -12,6 +12,7 @@ import {
   Menu,
   Network,
   PlugZap,
+  ScrollText,
   Server,
   Settings2,
   Sparkles,
@@ -339,6 +340,13 @@ export function AppLayout({
                 icon={BarChart3}
                 label={t("nav.stats")}
                 onClick={() => handleNavigate("Stats")}
+              />
+              <NavButton
+                active={activeScreen === "RequestLog"}
+                collapsed={sidebarContentCollapsed}
+                icon={ScrollText}
+                label={t("nav.requestLog")}
+                onClick={() => handleNavigate("RequestLog")}
               />
               <button
                 aria-expanded={otherOpen}

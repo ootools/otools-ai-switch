@@ -16,6 +16,8 @@ export type ParsedUsageMetadata = {
   /** Pretty-printed JSON when `valid`, the original text when not. */
   formatted: string;
   targetUrl: string | null;
+  /** Upstream endpoint path, recorded beside the client's `path` by the proxy. */
+  upstreamPath: string | null;
   traceId: string | null;
   /** Stringified because the proxy writes it as a number. */
   durationMs: string | null;
@@ -32,6 +34,7 @@ export type ParsedUsageMetadata = {
 
 const EMPTY_FIELDS = {
   targetUrl: null,
+  upstreamPath: null,
   traceId: null,
   durationMs: null,
   ttftMs: null,
@@ -181,6 +184,7 @@ export function parseUsageMetadata(metadataJson: string): ParsedUsageMetadata {
     valid: true,
     formatted,
     targetUrl: field(record, "target_url"),
+    upstreamPath: field(record, "upstream_path"),
     traceId: field(record, "trace_id"),
     durationMs: field(record, "duration_ms"),
     ttftMs: field(record, "ttft_ms"),

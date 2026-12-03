@@ -936,6 +936,14 @@ export type UsageOverviewSpeed = {
   tps_p95_milli?: number | null;
 };
 
+/** One selectable account in the request log's account filter. */
+export type UsageAccountOption = {
+  /** Stable credential id, `name:`-prefixed name, or `__unassigned__`. */
+  key: string;
+  label: string;
+  request_count: number;
+};
+
 /**
  * Local CLI transcript usage merged with proxied requests, deduplicated on the
  * upstream response id. `totals`, `groups` and `series` cover the whole window;
@@ -946,6 +954,8 @@ export type UsageOverview = {
   speed: UsageOverviewSpeed;
   rows: UsageOverviewRow[];
   groups: UsageOverviewGroups;
+  /** Computed before the account filter, so the dropdown keeps every account. */
+  account_options?: UsageAccountOption[];
   series: UsageTrendSeries;
   row_count: number;
   page: number;

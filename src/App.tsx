@@ -21,6 +21,7 @@ import { BatchesScreen } from "./screens/BatchesScreen";
 import { DashboardScreen } from "./screens/DashboardScreen";
 import { ImportsScreen } from "./screens/ImportsScreen";
 import { OperationLogScreen } from "./screens/OperationLogScreen";
+import { RequestLogScreen } from "./screens/RequestLogScreen";
 import { InsightsScreen } from "./screens/InsightsScreen";
 import { CryptoToolsScreen } from "./screens/CryptoToolsScreen";
 import { OcrScreen } from "./screens/OcrScreen";
@@ -57,6 +58,7 @@ const implementedScreens = new Set([
   "MCP",
   "Skills",
   "Stats",
+  "RequestLog",
   "Traffic",
   "Suppliers",
   "Gateway",
@@ -230,9 +232,10 @@ export function App() {
                 {screen === "Skills" && <SkillsScreen />}
                 {screen === "Stats" && (
                   <section className="overflow-hidden rounded-xl border border-stone-200 bg-white shadow-sm">
-                    <UsageOverviewPanel standalone />
+                    <UsageOverviewPanel onOpenLog={() => navigate("RequestLog")} standalone />
                   </section>
                 )}
+                {screen === "RequestLog" && <RequestLogScreen />}
                 {screen === "Traffic" && <TrafficScreen onBack={() => navigate(modalityScreenById.general)} />}
                 {screen === "About" && <AboutScreen />}
                 {screen === "Log" && <OperationLogScreen />}
