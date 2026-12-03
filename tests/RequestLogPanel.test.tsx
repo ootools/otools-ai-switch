@@ -149,6 +149,18 @@ describe("RequestLogPanel", () => {
     expect(within(row).getByText("200")).toBeInTheDocument();
   });
 
+  it("keeps the table header on the same grid tracks as the request rows", async () => {
+    renderPanel();
+    const row = await screen.findByTestId("request-log-row");
+    const rowGrid = row.querySelector('[class*="lg:grid-cols-"]') as HTMLElement;
+    const header = screen.getByTestId("request-log-header");
+    const grid = /lg:grid-cols-\[([^\]]+)\]/;
+    expect(header.className.match(grid)?.[1]).toBe(rowGrid.className.match(grid)?.[1]);
+    // A fixed detail column keeps both grids from fighting over the `auto`
+    // width when the row has a button and the header cell is empty.
+    expect(header.className).toContain("66px_56px]");
+  });
+
   it("omits speed when there is no first-token sample", async () => {
     renderPanel();
     const row = await screen.findByTestId("request-log-row");

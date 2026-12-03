@@ -297,7 +297,7 @@ function RequestLogRow({
   const tag = providerTag(row.provider);
   return (
     <div className="bg-white" data-request-log-row data-testid="request-log-row">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 text-[12px] text-stone-600 lg:grid lg:grid-cols-[minmax(160px,1.2fr)_76px_minmax(110px,1fr)_92px_82px_104px_96px_66px_auto] lg:items-center lg:gap-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 text-[12px] text-stone-600 lg:grid lg:grid-cols-[minmax(160px,1.2fr)_76px_minmax(110px,1fr)_92px_82px_104px_96px_66px_56px] lg:items-center lg:gap-2">
         <div className="order-1 flex min-w-0 items-center gap-2 lg:order-none">
           <span
             aria-hidden="true"
@@ -586,7 +586,10 @@ export function RequestLogPanel() {
               {formatExactCount(rowCount)} 条 · 第 {page} / {pageCount} 页
             </p>
           </div>
-          <div className="hidden lg:grid lg:grid-cols-[minmax(160px,1.2fr)_76px_minmax(110px,1fr)_92px_82px_104px_96px_66px_auto] lg:gap-2 border-b border-stone-100 bg-white px-3 py-2 text-[11px] font-medium text-stone-500">
+          <div
+            className="hidden lg:grid lg:grid-cols-[minmax(160px,1.2fr)_76px_minmax(110px,1fr)_92px_82px_104px_96px_66px_56px] lg:gap-2 border-b border-stone-100 bg-white px-3 py-2 text-[11px] font-medium text-stone-500"
+            data-testid="request-log-header"
+          >
             <span>来源</span>
             <span>接入</span>
             <span>模型</span>
