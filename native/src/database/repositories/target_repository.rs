@@ -26,6 +26,28 @@ impl TargetRepository {
                 "claude",
                 "DeepSeek Harness (Claude)",
             ),
+            // Hidden companions of the CLI targets: deepseek-acp 0.10+ reads
+            // llm-pi-ai from its own document, so one write covers both files.
+            (
+                "deepseek_harness_acp_codex",
+                "codex",
+                "DeepSeek Harness ACP settings (Codex)",
+            ),
+            (
+                "deepseek_harness_acp_claude",
+                "claude",
+                "DeepSeek Harness ACP settings (Claude)",
+            ),
+            (
+                "deepseek_harness_web_codex",
+                "codex",
+                "DeepSeek Harness web profile (Codex)",
+            ),
+            (
+                "deepseek_harness_web_claude",
+                "claude",
+                "DeepSeek Harness web profile (Claude)",
+            ),
             (
                 "deepseek_harness_desktop_codex",
                 "codex",
