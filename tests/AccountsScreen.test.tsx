@@ -3641,7 +3641,10 @@ describe("AccountsScreen", () => {
     await userEvent.clear(screen.getByLabelText("Base URL"));
     await userEvent.type(screen.getByLabelText("Base URL"), "https://api.upstream.test/v1");
     await openFormTab("请求处理");
-    await userEvent.selectOptions(screen.getByLabelText("创建 User-Agent 预设"), "grok-workspace");
+    const uaPresetSelect = screen.getByLabelText("创建 User-Agent 预设");
+    // 请求头插件预设必须包含 Gemini CLI，供 Gemini 上游身份伪装使用。
+    expect(within(uaPresetSelect).getByRole("option", { name: "Gemini CLI" })).toBeInTheDocument();
+    await userEvent.selectOptions(uaPresetSelect, "grok-workspace");
     await userEvent.click(screen.getByRole("button", { name: "保存账号" }));
 
     await waitFor(() =>

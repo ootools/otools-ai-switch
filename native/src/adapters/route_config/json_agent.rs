@@ -21,8 +21,11 @@ pub(super) struct JsonAgentAdapter {
     /// pointing it at `base_url` without a credential earns a 401 before any
     /// request reaches the pool.
     ///
-    /// Empty for agents whose credential env key has not been verified; writing a
+    /// Empty only when the credential env key has not been verified; writing a
     /// guess would put a value the CLI may not read into the user's environment.
+    /// Gemini CLI's `gemini-api-key` auth reads `GEMINI_API_KEY` (official CLI
+    /// docs and the bundled CLI both confirm it), so leaving it empty let other
+    /// setup panels show a stale or cross-platform key instead.
     platform_auth_token_keys: &'static [&'static str],
     /// Whether this agent honors Claude Code's model-slot env keys. Claude-only —
     /// gemini and grok have no equivalent, so they must never receive them.
@@ -51,7 +54,7 @@ impl JsonAgentAdapter {
             platform: PlatformId::Gemini,
             config_dir: ".gemini",
             platform_base_url_keys: &["GEMINI_API_BASE_URL", "GOOGLE_GEMINI_BASE_URL"],
-            platform_auth_token_keys: &[],
+            platform_auth_token_keys: &["GEMINI_API_KEY"],
             writes_claude_model_env: false,
         }
     }
@@ -123,7 +126,10 @@ impl TargetAdapter for JsonAgentAdapter {
     }
 
     fn requires_client_models(&self) -> bool {
-        false
+        // Gemini CLI cannot discover models from the gateway on its own. The
+        // writer turns the pool's models into `modelDefinitions` so the CLI's
+        // `/models` list and model picker show the same catalog Codex gets.
+        self.target_key == "gemini_cli"
     }
 
     fn platform(&self) -> PlatformId {
@@ -296,6 +302,10 @@ impl TargetAdapter for JsonAgentAdapter {
             )?;
         }
 
+        if self.target_key == "gemini_cli" {
+            merge_gemini_model_definitions(root, input, path)?;
+        }
+
         let rendered = if pretty {
             serde_json::to_vec_pretty(&config)
         } else {
@@ -343,6 +353,108 @@ fn object_entry<'a>(
         .ok_or_else(|| invalid_existing_config(path, "JSON", &format!("{key} must be an object")))
 }
 
+/// `managedGeminiModels` records exactly the definitions this writer put in
+/// `modelConfigs.modelDefinitions`, so a model removed from the pool is removed
+/// from the CLI instead of lingering as an unselectable entry. Unrelated
+/// user-defined definitions and other `modelConfigs` keys are left alone.
+const MANAGED_GEMINI_MODELS_KEY: &str = "managedGeminiModels";
+
+/// Gemini CLI puts the model id straight into the request path without URL
+/// encoding. A namespaced id such as `AgentRouterL/gpt-6.2-sol` would become an
+/// extra path segment and the gateway would return 404; the bare name is what
+/// the gateway routes to the account's model anyway.
+fn gemini_model_id(id: &str) -> &str {
+    id.rsplit('/').next().unwrap_or(id).trim()
+}
+
+fn merge_gemini_model_definitions(
+    root: &mut Map<String, Value>,
+    input: &RouteConfigInput,
+    path: &Path,
+) -> Result<(), AppError> {
+    let previously_managed = root
+        .get("aiSwitch")
+        .and_then(|value| value.get(MANAGED_GEMINI_MODELS_KEY))
+        .and_then(Value::as_array)
+        .map(|ids| {
+            ids.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    if !input.client_models.is_empty() {
+        // Without this switch the CLI ignores `modelDefinitions` entirely and
+        // falls back to its hard-coded catalog.
+        let experimental = object_entry(root, "experimental", path)?;
+        experimental.insert(
+            "dynamicModelConfiguration".to_string(),
+            Value::Bool(true),
+        );
+    }
+
+    let model_configs = object_entry(root, "modelConfigs", path)?;
+    let definitions = object_entry(model_configs, "modelDefinitions", path)?;
+    for id in &previously_managed {
+        definitions.remove(id);
+    }
+
+    let mut managed = Vec::new();
+    for model in &input.client_models {
+        let id = gemini_model_id(&model.id);
+        if id.is_empty() {
+            continue;
+        }
+        definitions.insert(
+            id.to_string(),
+            serde_json::json!({
+                "tier": "custom",
+                "isVisible": true,
+                "displayName": id,
+            }),
+        );
+        managed.push(id.to_string());
+    }
+    let definitions_empty = definitions.is_empty();
+    let empty_model_configs = model_configs.len() == 1;
+    if definitions_empty {
+        model_configs.remove("modelDefinitions");
+    }
+    if empty_model_configs {
+        root.remove("modelConfigs");
+    }
+
+    // Start on a model the CLI can actually address. Keep a user's current
+    // choice when it is still in the catalog; Codex follows the same rule.
+    let env = object_entry(root, "env", path)?;
+    let current = env
+        .get("GEMINI_MODEL")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if managed.iter().any(|id| id == &current) {
+        env.insert("GEMINI_MODEL".to_string(), Value::String(current));
+    } else if let Some(first) = managed.first() {
+        env.insert("GEMINI_MODEL".to_string(), Value::String(first.clone()));
+    } else {
+        env.remove("GEMINI_MODEL");
+    }
+
+    let ai_switch = object_entry(root, "aiSwitch", path)?;
+    if managed.is_empty() {
+        ai_switch.remove(MANAGED_GEMINI_MODELS_KEY);
+    } else {
+        managed.sort();
+        managed.dedup();
+        ai_switch.insert(
+            MANAGED_GEMINI_MODELS_KEY.to_string(),
+            Value::Array(managed.into_iter().map(Value::String).collect()),
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,22 +483,140 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_has_a_verified_auth_token_env_key() {
-        // Claude Code reads ANTHROPIC_AUTH_TOKEN; writing the route proxy key
-        // there is what lets it authenticate against the local proxy at all.
+    fn verified_auth_token_env_keys_are_explicit() {
+        // Claude Code reads ANTHROPIC_AUTH_TOKEN; Gemini CLI's `gemini-api-key`
+        // auth reads GEMINI_API_KEY. Writing the route proxy key there is what
+        // lets either client authenticate against the local proxy at all.
         assert_eq!(
             JsonAgentAdapter::claude().platform_auth_token_keys,
             &["ANTHROPIC_AUTH_TOKEN"]
         );
-        // Left empty deliberately: guessing a credential env key would put a
-        // value the CLI may not read into the user's environment. Fill these in
-        // only once the real key is confirmed.
-        assert!(
-            JsonAgentAdapter::gemini()
-                .platform_auth_token_keys
-                .is_empty()
+        assert_eq!(
+            JsonAgentAdapter::gemini().platform_auth_token_keys,
+            &["GEMINI_API_KEY"]
         );
+        // Still empty: guessing a credential env key would put a value the CLI
+        // may not read into the user's environment.
         assert!(JsonAgentAdapter::grok().platform_auth_token_keys.is_empty());
+    }
+
+    #[test]
+    fn gemini_render_writes_the_route_key_into_settings_env() {
+        let input = RouteConfigInput {
+            base_url: "http://127.0.0.1:43111".into(),
+            route_proxy_key: "sk-ai-switch-test.gemini_cli".into(),
+            route_proxy_key_aliases: Vec::new(),
+            claude_env: Default::default(),
+            client_models: Vec::new(),
+            codex_keep_login_state: false,
+            codex_default_model: None,
+        };
+        let adapter = JsonAgentAdapter::gemini();
+        let path = Path::new("settings.json");
+        let rendered = adapter.render(path, None, &input).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&rendered).unwrap();
+
+        // The companion `.env` writer already carries this key; mirroring it
+        // here keeps setup panels that read `settings.json.env` from showing a
+        // stale or cross-platform credential.
+        assert_eq!(json["env"]["GEMINI_API_KEY"], "sk-ai-switch-test.gemini_cli");
+        assert_eq!(json["env"]["GOOGLE_GEMINI_BASE_URL"], input.base_url);
+        assert_eq!(json["env"]["GEMINI_API_BASE_URL"], input.base_url);
+        assert_eq!(json["security"]["auth"]["selectedType"], "gemini-api-key");
+        assert!(adapter.inspect(path, Some(&rendered)).managed);
+
+        // Re-rendering is idempotent, and a hand-edited key is replaced.
+        let mut edited = json.clone();
+        edited["env"]["GEMINI_API_KEY"] = serde_json::json!("stale-key");
+        let again = adapter
+            .render(path, Some(&serde_json::to_vec(&edited).unwrap()), &input)
+            .unwrap();
+        let again: serde_json::Value = serde_json::from_slice(&again).unwrap();
+        assert_eq!(again, json);
+    }
+
+    #[test]
+    fn gemini_requires_client_models() {
+        assert!(!JsonAgentAdapter::claude().requires_client_models());
+        assert!(JsonAgentAdapter::gemini().requires_client_models());
+        assert!(!JsonAgentAdapter::grok().requires_client_models());
+    }
+
+    #[test]
+    fn gemini_render_publishes_pool_models_to_the_cli_catalog() {
+        use super::super::ClientModel;
+        let model = |id: &str| ClientModel {
+            id: id.to_string(),
+            context_window: 1000,
+            max_output_tokens: 100,
+            reasoning_levels: Vec::new(),
+            supports_image_input: false,
+        };
+        let input = RouteConfigInput {
+            base_url: "http://127.0.0.1:43111".into(),
+            route_proxy_key: "sk-ai-switch-test.gemini_cli".into(),
+            route_proxy_key_aliases: Vec::new(),
+            claude_env: Default::default(),
+            client_models: vec![
+                model("AgentRouterL/gpt-6.2-sol"),
+                model("gpt-6.1-sol"),
+            ],
+            codex_keep_login_state: false,
+            codex_default_model: None,
+        };
+        let adapter = JsonAgentAdapter::gemini();
+        let path = Path::new("settings.json");
+        let existing = serde_json::json!({
+            "modelConfigs": {
+                "modelDefinitions": { "user-model": { "tier": "custom", "isVisible": true } },
+                "aliases": { "keep": {} }
+            }
+        });
+        let rendered = adapter
+            .render(path, Some(&serde_json::to_vec(&existing).unwrap()), &input)
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&rendered).unwrap();
+
+        assert_eq!(json["experimental"]["dynamicModelConfiguration"], true);
+        // The namespaced id is reduced to the bare name: Gemini CLI does not
+        // URL-encode model ids before putting them in the request path.
+        assert_eq!(json["env"]["GEMINI_MODEL"], "gpt-6.2-sol");
+        assert_eq!(
+            json["modelConfigs"]["modelDefinitions"]["gpt-6.2-sol"]["tier"],
+            "custom"
+        );
+        assert_eq!(
+            json["modelConfigs"]["modelDefinitions"]["gpt-6.2-sol"]["isVisible"],
+            true
+        );
+        assert_eq!(
+            json["modelConfigs"]["modelDefinitions"]["gpt-6.1-sol"]["displayName"],
+            "gpt-6.1-sol"
+        );
+        assert!(json["modelConfigs"]["modelDefinitions"]["user-model"].is_object());
+        assert!(json["modelConfigs"]["aliases"]["keep"].is_object());
+        assert_eq!(
+            json["aiSwitch"]["managedGeminiModels"],
+            serde_json::json!(["gpt-6.1-sol", "gpt-6.2-sol"])
+        );
+
+        // Dropped pool models are removed without touching user definitions.
+        let fewer = RouteConfigInput {
+            client_models: vec![model("gpt-6.1-sol")],
+            ..input.clone()
+        };
+        let again = adapter.render(path, Some(&rendered), &fewer).unwrap();
+        let again: serde_json::Value = serde_json::from_slice(&again).unwrap();
+        assert!(again["modelConfigs"]["modelDefinitions"]["gpt-6.2-sol"].is_null());
+        assert!(again["modelConfigs"]["modelDefinitions"]["user-model"].is_object());
+        assert_eq!(again["env"]["GEMINI_MODEL"], "gpt-6.1-sol");
+
+        // Re-render is stable with the same catalog.
+        let stable = adapter.render(path, Some(&serde_json::to_vec(&again).unwrap()), &fewer).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&stable).unwrap(),
+            again
+        );
     }
 
     #[test]

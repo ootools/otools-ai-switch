@@ -8338,6 +8338,7 @@ fn build_api_upstream_request(
             }
         }
         ApiDialect::Gemini => {
+            apply_gemini_client_identity(headers, &credential.id);
             target_url = append_query_param(&target_url, "key", api_key);
         }
         ApiDialect::OpenAi | ApiDialect::OpenAiResponses => {
@@ -10712,6 +10713,28 @@ fn may_impersonate_codex_cli(config: &Value) -> bool {
 /// inference request, and sub2api requires one such header by default. Nothing
 /// bridged from another protocol carries it, which is how an account can serve the
 /// claude platform happily and 403 on every codex-platform turn.
+/// A Gemini-format upstream should see a Gemini client by default, not a bare
+/// request with no client identity at all. Only fill what the caller left out:
+/// a real agent's own headers stay authoritative, and an explicit
+/// `config.headers` / request-header plugin (applied earlier) still wins over
+/// these defaults.
+fn apply_gemini_client_identity(headers: &mut HeaderMap, credential_id: &str) {
+    fill_header_if_absent(
+        headers,
+        "user-agent",
+        "GeminiCLI-tui/0.72.0 (win32; x64; terminal)",
+    );
+    fill_header_if_absent(
+        headers,
+        "x-goog-api-client",
+        "google-genai-sdk/1.30.0 gl-node/v22.22.2",
+    );
+    let privileged = client_identity::codex_engine_window_id(&format!(
+        "gemini-privileged-user:{credential_id}"
+    ));
+    fill_header_if_absent(headers, "x-gemini-api-privileged-user-id", &privileged);
+}
+
 fn apply_codex_cli_identity(headers: &mut HeaderMap, credential_id: &str) {
     match codex_client_originator(headers) {
         // A real Codex client: keep its own UA and version, and pair the originator

@@ -211,6 +211,53 @@ fn gemini_gateway_alt_filter_preserves_other_protocol_and_native_queries() {
 }
 
 #[test]
+fn gemini_upstream_fills_gemini_identity_but_keeps_client_headers() {
+    let body = br#"{"contents":[{"parts":[{"text":"hi"}]}]}"#;
+    let (_, headers, _) = build_upstream_request(
+        &gemini_test_credential("gemini"),
+        "codex",
+        "/v1beta/models/alias:generateContent",
+        None,
+        HeaderMap::new(),
+        body,
+    )
+    .unwrap();
+
+    assert!(
+        headers["user-agent"]
+            .to_str()
+            .unwrap()
+            .starts_with("GeminiCLI-tui/")
+    );
+    assert_eq!(
+        headers["x-goog-api-client"],
+        "google-genai-sdk/1.30.0 gl-node/v22.22.2"
+    );
+    assert!(headers.get("x-gemini-api-privileged-user-id").is_some());
+    assert!(headers.get("x-goog-api-key").is_none());
+
+    // A client agent that declares its own identity wins over the defaults;
+    // only an explicit request-header plugin/config may change those values.
+    let mut inbound = HeaderMap::new();
+    inbound.insert("user-agent", HeaderValue::from_static("MyAgent/1.0"));
+    inbound.insert(
+        "x-goog-api-client",
+        HeaderValue::from_static("custom-client/2.0"),
+    );
+    let (_, headers, _) = build_upstream_request(
+        &gemini_test_credential("gemini"),
+        "codex",
+        "/v1beta/models/alias:generateContent",
+        None,
+        inbound,
+        body,
+    )
+    .unwrap();
+    assert_eq!(headers["user-agent"], "MyAgent/1.0");
+    assert_eq!(headers["x-goog-api-client"], "custom-client/2.0");
+}
+
+#[test]
 fn gemini_gateway_decodes_resource_models_exactly_once() {
     for (encoded, decoded) in [
         ("acct%2Fmodel-a", "acct/model-a"),

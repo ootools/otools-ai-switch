@@ -3,6 +3,7 @@ import {
   BROWSER_USER_AGENT,
   CODEX_CLI_USER_AGENT,
   CLAUDE_CLI_USER_AGENT,
+  GEMINI_CLI_USER_AGENT,
   GROK_WORKSPACE_USER_AGENT,
   matchUserAgentPreset,
   readUserAgentFromConfig,
@@ -38,6 +39,7 @@ describe("accountUserAgent", () => {
     expect(matchUserAgentPreset(GROK_WORKSPACE_USER_AGENT)).toBe("grok-workspace");
     expect(matchUserAgentPreset(CODEX_CLI_USER_AGENT)).toBe("codex-cli");
     expect(matchUserAgentPreset(CLAUDE_CLI_USER_AGENT)).toBe("claude-cli");
+    expect(matchUserAgentPreset(GEMINI_CLI_USER_AGENT)).toBe("gemini-cli");
     expect(matchUserAgentPreset(BROWSER_USER_AGENT)).toBe("browser");
     expect(matchUserAgentPreset("SomethingElse/1.0")).toBe("custom");
     // Outdated CPA export (grok-cli) 被后端强制覆盖，不认作预设
@@ -47,6 +49,7 @@ describe("accountUserAgent", () => {
   it("keeps CLI presets in the fingerprinted shape gateways check", () => {
     expect(CODEX_CLI_USER_AGENT).toMatch(/^codex_cli_rs\/\d+\.\d+\.\d+ \(.+\) Terminal$/);
     expect(CLAUDE_CLI_USER_AGENT).toMatch(/^claude-cli\/\d+\.\d+\.\d+ \(external, cli\)$/);
+    expect(GEMINI_CLI_USER_AGENT).toMatch(/^GeminiCLI-tui\/\d+\.\d+\.\d+ \(.+\)$/);
   });
 });
 
