@@ -45,6 +45,14 @@ pub fn with_package_lock<T>(work: impl FnOnce() -> T) -> T {
 }
 static PATHS: OnceLock<AppPaths> = OnceLock::new();
 
+#[cfg(test)]
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner())
+}
+
 /// Result of one hook invocation. `bytes` overrides the JSON body on the wire;
 /// `headers` are applied by the caller (None means remove the header).
 #[derive(Debug, Default)]
@@ -958,8 +966,6 @@ mod tests {
         DirectionConfig, PipelineConfig, PipelineMode, PluginInstance, PIPELINE_VERSION,
     };
     use serde_json::json;
-
-    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn setup() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();

@@ -1,3 +1,5 @@
+import { releaseSubscription } from "../lib/transport/releaseSubscription";
+import type { Unsubscribe } from "../lib/transport/types";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { createPortal } from "react-dom";
@@ -10,7 +12,7 @@ import { NativeErrorNotice, formatApiError } from "../components/accounts/Native
 import { PlatformSupportBadge } from "../components/platform/PlatformSupportBadge";
 import type { AccountModality } from "../lib/accountModalities";
 import { MotionMenu } from "../components/motion/MotionPrimitives";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { openFileDialog as open, saveFileDialog as save } from "../lib/nativeUi";
 import {
   ArrowRight,
   Bot,
@@ -153,7 +155,6 @@ import {
   refreshRouteCredentialsRelayBalance,
   getSettings,
   routePoolTestModel,
-  saveSettings,
   setRouteCredentialStatuses,
   moveRoutePoolGroupMembers,
   setRoutePoolModelMode,
@@ -4207,8 +4208,8 @@ export function AccountsScreen({
 
   useEffect(() => {
     let disposed = false;
-    let activityUnsubscribe: (() => void) | undefined;
-    let statusUnsubscribe: (() => void) | undefined;
+    let activityUnsubscribe: Unsubscribe | undefined;
+    let statusUnsubscribe: Unsubscribe | undefined;
     const transport = getTransport();
 
     void Promise.all([
@@ -4275,8 +4276,8 @@ export function AccountsScreen({
     ])
       .then(([nextActivityUnsubscribe, nextStatusUnsubscribe]) => {
         if (disposed) {
-          nextActivityUnsubscribe();
-          nextStatusUnsubscribe();
+          releaseSubscription(nextActivityUnsubscribe);
+          releaseSubscription(nextStatusUnsubscribe);
         } else {
           activityUnsubscribe = nextActivityUnsubscribe;
           statusUnsubscribe = nextStatusUnsubscribe;
@@ -4286,8 +4287,8 @@ export function AccountsScreen({
 
     return () => {
       disposed = true;
-      activityUnsubscribe?.();
-      statusUnsubscribe?.();
+      if (activityUnsubscribe) releaseSubscription(activityUnsubscribe);
+      if (statusUnsubscribe) releaseSubscription(statusUnsubscribe);
     };
   }, [activePlatform, queryClient]);
 
@@ -4299,7 +4300,7 @@ export function AccountsScreen({
       return;
     }
     let disposed = false;
-    let liveUnsubscribe: (() => void) | undefined;
+    let liveUnsubscribe: Unsubscribe | undefined;
     setLiveLogEntries([]);
     setExpandedLiveLogId(null);
     const transport = getTransport();
@@ -4329,7 +4330,7 @@ export function AccountsScreen({
       })
       .then((unsubscribe) => {
         if (disposed) {
-          unsubscribe();
+          releaseSubscription(unsubscribe);
         } else {
           liveUnsubscribe = unsubscribe;
         }
@@ -4338,7 +4339,7 @@ export function AccountsScreen({
 
     return () => {
       disposed = true;
-      liveUnsubscribe?.();
+      if (liveUnsubscribe) releaseSubscription(liveUnsubscribe);
       void unsubscribeRouteProxyLiveLog().catch(() => undefined);
     };
   }, [liveLogOpen, activePlatform]);

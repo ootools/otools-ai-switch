@@ -24699,6 +24699,7 @@ data: [DONE]\n\n";
     }
     #[tokio::test]
     async fn review_failure_hook_runs_once_and_explicit_cooldown_survives_quota_settlement() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         let (_dir, plugin) = review_pack(
             "settlement-watch",
             r#"
@@ -24728,6 +24729,7 @@ data: [DONE]\n\n";
     }
     #[tokio::test]
     async fn review_continuation_runs_all_attempt_stages_and_response_headers() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         let (_dir, plugin) = review_pack(
             "attempt-watch",
             r#"
@@ -24805,6 +24807,7 @@ data: [DONE]\n\n";
 
     #[tokio::test]
     async fn random_id_installed_retry_and_health_use_production_proxy() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         let (_dir, plugin) = installed_copy("external-retry-47", "builtin.recovery.retry");
         let (upstream, calls) = start_status_sequence_upstream(
             1,
@@ -24849,6 +24852,7 @@ data: [DONE]\n\n";
 
     #[tokio::test]
     async fn random_id_installed_stream_copy_continues_actual_output() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         let (_dir, plugin) = installed_copy("external-stream-91", "builtin.recovery.stream");
         let (upstream, calls) = start_scripted_sse_upstream(vec![
             vec![SALVAGE_OPENING, SALVAGE_CAPACITY_FAILED],

@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { waitFor } from "@testing-library/react";
 
 vi.mock("@tauri-apps/api/core", async () => ({
-  invoke: (await import("../vendor/otools-plugin-sdk/src/runtime")).invoke,
+  invoke: (...args: Parameters<typeof import("../vendor/otools-plugin-sdk/src/runtime").invoke>) => import("../vendor/otools-plugin-sdk/src/runtime").then((runtime) => runtime.invoke(...args)),
 }));
 vi.mock("@tauri-apps/api/event", async () => ({
-  listen: (await import("../vendor/otools-plugin-sdk/src/runtime")).listen,
+  listen: (...args: Parameters<typeof import("../vendor/otools-plugin-sdk/src/runtime").listen>) => import("../vendor/otools-plugin-sdk/src/runtime").then((runtime) => runtime.listen(...args)),
 }));
 
 function deferred<T>() {
@@ -36,8 +36,18 @@ function requestClose(token: string) {
   }));
 }
 
-beforeEach(() => vi.resetModules());
+const testListeners: Array<[string, EventListenerOrEventListenerObject]> = [];
+beforeEach(() => {
+  vi.resetModules();
+  const add = window.addEventListener.bind(window);
+  vi.spyOn(window, "addEventListener").mockImplementation((type, listener, options) => {
+    testListeners.push([type, listener]);
+    add(type, listener, options);
+  });
+});
 afterEach(() => {
+  for (const [type, listener] of testListeners.splice(0)) window.removeEventListener(type, listener);
+  vi.restoreAllMocks();
   delete window.otools;
   delete window.__OToolsEnv;
   delete window.__TAURI_INTERNALS__;
@@ -81,13 +91,14 @@ describe("panel close lifecycle", () => {
     await waitFor(() => expect(hostInvoke).toHaveBeenCalledWith("resolve_tools_tab_close_ack", { token: "close-1" }));
     expect(hostInvoke.mock.calls.filter(([command]) => command === "resolve_tools_tab_close_ack")).toHaveLength(1);
     expect(nativeUnlisten).toHaveBeenCalledOnce();
+    expect(nativeInvoke.mock.calls.map(([command]) => command)).not.toContain("__otools_shutdown__");
     expect(nativeInvoke.mock.calls.map(([command]) => command)).toEqual([
       "subscribe_route_proxy_live_log", "unsubscribe_route_proxy_live_log",
     ]);
   });
 
   it("releases a native subscription that completes after panel cleanup starts", async () => {
-    const { listenNative, nativeUnlisten } = hostFixture();
+    const { listenNative, nativeUnlisten, nativeInvoke } = hostFixture();
     const subscribed = deferred<typeof nativeUnlisten>();
     listenNative.mockImplementation(() => subscribed.promise);
     const lifecycle = await import("../src/lib/transport");
@@ -101,6 +112,7 @@ describe("panel close lifecycle", () => {
     const release = await subscription;
     await release();
     expect(nativeUnlisten).toHaveBeenCalledOnce();
+    expect(nativeInvoke.mock.calls.map(([command]) => command)).not.toContain("__otools_shutdown__");
     await expect(lifecycle.getTransport().subscribe("another-topic", () => {})).rejects.toThrow(/closed/i);
   });
 
@@ -111,4 +123,17 @@ describe("panel close lifecycle", () => {
     await expect(lifecycle.registerPanelCloseHook({ unmount: vi.fn() })).rejects.toThrow("native events unavailable");
     expect(hostInvoke).not.toHaveBeenCalled();
   });
+});
+
+it("acknowledges a closed panel after a failed unlisten without stopping native service", async () => {
+  const {hostInvoke,nativeInvoke,nativeUnlisten}=hostFixture();
+  nativeUnlisten.mockRejectedValue(new Error("event bridge already closed"));
+  const lifecycle=await import("../src/lib/transport");
+  await lifecycle.getTransport().subscribe("activity",()=>{});
+  const unmount=vi.fn();await lifecycle.registerPanelCloseHook({unmount});
+  requestClose("failed-release");requestClose("failed-release");
+  await waitFor(()=>expect(hostInvoke).toHaveBeenCalledWith("resolve_tools_tab_close_ack",{token:"failed-release"}));
+  expect(unmount).toHaveBeenCalledOnce();
+  expect(hostInvoke.mock.calls.filter(([name])=>name==="resolve_tools_tab_close_ack")).toHaveLength(1);
+  expect(nativeInvoke.mock.calls.map(([name])=>name)).not.toContain("__otools_shutdown__");
 });

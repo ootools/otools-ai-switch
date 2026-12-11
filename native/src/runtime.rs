@@ -1,5 +1,9 @@
 use crate::app_state::AppState;
-use crate::paths::AppPaths;
+use crate::core_runtime_host::{event_bindings, prepare_ports, HostProfile};
+use crate::services::core_runtime::{
+    bind_core_events, common_producers, live_log_writer, prepare_core, CoreRuntime, CoreStartPlan,
+    NamedTask,
+};
 use crate::services::{route_proxy_service::RouteProxyService, settings_service::SettingsService};
 use crate::web::event_bridge::{EventEmitter, WebEventBroadcaster};
 use serde_json::{json, Value};
@@ -21,9 +25,8 @@ enum Slot {
 struct PluginRuntime {
     runtime: Runtime,
     state: Arc<AppState>,
-    tasks: Vec<JoinHandle<()>>,
+    core: CoreRuntimeOwner,
     commands: Vec<JoinHandle<()>>,
-    log_writer: Option<JoinHandle<()>>,
     active: Arc<(Mutex<usize>, Condvar)>,
 }
 struct ActiveCommand(Arc<(Mutex<usize>, Condvar)>);
@@ -36,6 +39,52 @@ impl Drop for ActiveCommand {
     }
 }
 
+type CoreRuntimeOwner = Arc<tokio::sync::Mutex<CoreRuntime>>;
+
+fn plugin_producers(state: &Arc<AppState>) -> Vec<NamedTask> {
+    let mut producers = common_producers(state.pool.clone(), &state.route_proxy);
+    let manager = crate::services::pii_model::pii_model_runtime().clone();
+    producers.push(NamedTask {
+        name: "pii-idle-watchdog",
+        future: Box::pin(async move { manager.idle_watchdog().await }),
+    });
+    let video_state = (**state).clone();
+    producers.push(NamedTask {
+        name: "video-generation",
+        future: Box::pin(async move {
+            crate::videogen::VideoGenerationService::run_loop(video_state).await;
+        }),
+    });
+    producers.push(NamedTask {
+        name: "usage-history-compaction",
+        future: Box::pin(crate::services::usage_history_compaction_service::compress_stored_previews_after_startup(state.pool.clone())),
+    });
+    producers
+}
+
+async fn shutdown_services(state: &AppState, owner: &CoreRuntimeOwner) {
+    let mut core = owner.lock().await;
+    let _ = RouteProxyService::force_stop(&state.route_proxy).await;
+    crate::web::handlers::shutdown_oauth().await;
+    crate::services::pii_model::pii_model_runtime().shutdown();
+    if let Err(error) = core.shutdown().await {
+        eprintln!("Core runtime shutdown: {}", error.message);
+    }
+    state.pool.close().await;
+}
+
+async fn finish_startup<T>(
+    state: &AppState,
+    core: &CoreRuntimeOwner,
+    startup: impl std::future::Future<Output = Result<T, crate::error::AppError>>,
+) -> Result<T, crate::error::AppError> {
+    let result = startup.await;
+    if result.is_err() {
+        shutdown_services(state, core).await;
+    }
+    result
+}
+
 impl PluginRuntime {
     fn new() -> Result<Self, String> {
         CANCELLED.store(false, std::sync::atomic::Ordering::Release);
@@ -45,46 +94,43 @@ impl PluginRuntime {
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
-        let (state, tasks, log_writer) = runtime.block_on(async {
-            let paths = AppPaths::resolve()?;
+        let initialized = runtime.block_on(async {
+            let paths = crate::paths::AppPaths::resolve()?;
             paths.ensure().await?;
             let pool = crate::database::open_migrated_pool(&paths.database_file, &paths.backups_dir).await?;
-            let settings = SettingsService::load(&paths).await?;
-            crate::services::proxy_service::apply_startup(&settings);
+            let core = Arc::new(tokio::sync::Mutex::new(CoreRuntime::new()));
+            let settings = match SettingsService::load(&paths).await {
+                Ok(settings) => settings,
+                Err(error) => {
+                    let _ = core.lock().await.shutdown().await;
+                    pool.close().await;
+                    return Err(error);
+                }
+            };
             let route_proxy = crate::services::route_proxy_service::RouteProxyRuntimeState::default();
-            route_proxy.set_request_body_limit_mib(settings.route_proxy_request_body_limit_mib);
-            route_proxy.set_privacy_masking(
-                settings.privacy_masking_enabled,
-                settings.privacy_mask_rules_json.clone(),
-            );
-            let pii_model = crate::services::pii_model::pii_model_runtime();
-            pii_model.configure(paths.clone());
-            pii_model.set_enabled(
-                settings.pii_model_enabled,
-                settings.pii_model_threshold_percent,
-            );
-            let watchdog = pii_model.clone();
-            tokio::spawn(async move { watchdog.idle_watchdog().await });
+            prepare_core(&paths, Some(&settings), &route_proxy, prepare_ports(HostProfile::Plugin));
             let state = Arc::new(AppState {
-                paths, pool, route_proxy,
-                // Exists before any task or event emitter can run.
+                paths,
+                pool,
+                route_proxy,
                 event_broadcaster: Arc::new(WebEventBroadcaster::new()),
-                config_writes: Default::default(), deeplink_protocols: Default::default(), close_to_tray: Default::default(),
+                config_writes: Default::default(),
+                deeplink_protocols: Default::default(),
+                close_to_tray: Default::default(),
             });
             let emitter = EventEmitter::Web(state.event_broadcaster.clone());
-            crate::services::pii_model::pii_download().configure(state.paths.clone(), emitter.clone());
-            state.route_proxy.activity().set_emitter(emitter.clone());
-            state.route_proxy.active_attempts().set_emitter(emitter.clone());
-            state.route_proxy.live_log().set_emitter(emitter);
-            let log_writer = state.route_proxy.live_log().persist_to(state.paths.logs_dir.clone()).map(|writer| tokio::spawn(writer.run()));
-            let mut tasks = Vec::new();
-            let pool = state.pool.clone();
-            let activity = state.route_proxy.activity();
-            tasks.push(tokio::spawn(async move { crate::services::route_recovery_service::RouteRecoveryService::run_loop(pool, activity).await; }));
-            let video_state = (*state).clone();
-            tasks.push(tokio::spawn(async move { crate::videogen::VideoGenerationService::run_loop(video_state).await; }));
-            tasks.push(tokio::spawn(crate::services::usage_response_id_backfill_service::backfill_upstream_response_ids_after_startup(state.pool.clone())));
-            tasks.push(tokio::spawn(crate::services::usage_history_compaction_service::compress_stored_previews_after_startup(state.pool.clone())));
+            bind_core_events(
+                &state.paths,
+                &state.route_proxy,
+                emitter,
+                event_bindings(HostProfile::Plugin),
+            );
+
+            finish_startup(&state, &core, async {
+                let producers = plugin_producers(&state);
+                let (writer, close_log_input) = live_log_writer(&state.route_proxy, state.paths.logs_dir.clone());
+                core.lock().await.start(CoreStartPlan { producers, writer, close_log_input }, &tokio::runtime::Handle::current())
+                    .map_err(|error| crate::error::AppError::Validation { code: "runtime.core_start", message: error.message, details: None, recoverable: false })?;
             if let Ok(contents) = tokio::fs::read_to_string(state.paths.data_dir.join("model-prices.json")).await {
                 let _ = crate::services::model_pricing::load_overrides_from_str(&contents);
             }
@@ -94,26 +140,36 @@ impl PluginRuntime {
                     state.event_broadcaster.send("route-proxy-error", &json!({"message": error.to_string(), "details": error.details()}));
                 }
             }
-            Ok::<_, crate::error::AppError>((state, tasks, log_writer))
-        }).map_err(|e| match e.details() { Some(detail) => format!("{e}: {detail}"), None => e.to_string() })?;
+                Ok(())
+            }).await?;
+            Ok::<_, crate::error::AppError>((state, core))
+        });
+        let (state, core) = match initialized {
+            Ok(initialized) => initialized,
+            Err(error) => {
+                crate::services::proxy_service::clear_proxy_env();
+                return Err(match error.details() {
+                    Some(detail) => format!("{error}: {detail}"),
+                    None => error.to_string(),
+                });
+            }
+        };
         Ok(Self {
             runtime,
             state,
-            tasks,
-            log_writer,
+            core,
             commands: Vec::new(),
             active: Arc::new((Mutex::new(0), Condvar::new())),
         })
     }
 
-    fn shutdown(self) {
-        CANCELLED.store(true, std::sync::atomic::Ordering::Release);
+    fn shutdown(self, cancelled: &std::sync::atomic::AtomicBool) {
+        cancelled.store(true, std::sync::atomic::Ordering::Release);
         let Self {
             runtime,
             state,
-            tasks,
+            core,
             commands,
-            log_writer,
             active,
         } = self;
         runtime.block_on(async {
@@ -125,20 +181,7 @@ impl PluginRuntime {
             for task in commands {
                 let _ = task.await;
             }
-            let _ = RouteProxyService::force_stop(&state.route_proxy).await;
-            crate::web::handlers::shutdown_oauth().await;
-            crate::services::pii_model::pii_model_runtime().shutdown();
-            for task in &tasks {
-                task.abort();
-            }
-            for task in tasks {
-                let _ = task.await;
-            }
-            state.route_proxy.live_log().stop_persisting();
-            if let Some(writer) = log_writer {
-                let _ = writer.await;
-            }
-            state.pool.close().await;
+            shutdown_services(&state, &core).await;
         });
         drop(state);
         // Wait for runtime workers and blocking work before DLL unload.
@@ -153,7 +196,25 @@ impl PluginRuntime {
 }
 
 pub(crate) fn invoke(method: &str, payload: Value) -> Result<Value, String> {
-    let (lock, wake) = PLUGIN.get_or_init(|| (Mutex::new(Slot::Empty), Condvar::new()));
+    let slot = PLUGIN.get_or_init(|| (Mutex::new(Slot::Empty), Condvar::new()));
+    invoke_with_slot(slot, method, payload)
+}
+
+fn invoke_with_slot(
+    slot: &(Mutex<Slot>, Condvar),
+    method: &str,
+    payload: Value,
+) -> Result<Value, String> {
+    invoke_with_slot_and_cancel(slot, method, payload, &CANCELLED)
+}
+
+fn invoke_with_slot_and_cancel(
+    slot: &(Mutex<Slot>, Condvar),
+    method: &str,
+    payload: Value,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<Value, String> {
+    let (lock, wake) = slot;
     // Startup migration may be lengthy. A page polling events must never wait
     // behind initialization, and shutdown must not pretend it has completed.
     if method == "poll_events" {
@@ -177,7 +238,7 @@ pub(crate) fn invoke(method: &str, payload: Value) -> Result<Value, String> {
         let previous = std::mem::replace(&mut *guard, Slot::Closing);
         drop(guard);
         if let Slot::Running(plugin) = previous {
-            plugin.shutdown();
+            plugin.shutdown(cancelled);
         }
         *lock.lock().unwrap_or_else(|e| e.into_inner()) = Slot::Retired;
         wake.notify_all();
@@ -232,3 +293,7 @@ pub(crate) fn invoke(method: &str, payload: Value) -> Result<Value, String> {
         .recv()
         .unwrap_or_else(|_| Err("Native command cancelled or panicked".into()))
 }
+
+#[cfg(test)]
+#[path = "runtime_tests.rs"]
+mod runtime_tests;

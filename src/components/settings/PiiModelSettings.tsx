@@ -1,10 +1,10 @@
+import { updateSettings } from "../../lib/api/settingsUpdates";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import {
   cancelPiiModelDownload,
   deletePiiModel,
   getPiiModelStatus,
-  saveSettings,
   startPiiModelDownload,
   warmPiiModel,
 } from "../../lib/api/client";
@@ -72,7 +72,7 @@ export function PiiModelSettings({ settings }: { settings: AppSettings }) {
   }, [queryClient]);
 
   const saveMutation = useMutation({
-    mutationFn: saveSettings,
+    mutationFn: updateSettings,
     onSuccess: (next) => {
       queryClient.setQueryData(["settings"], next);
       void queryClient.invalidateQueries({ queryKey: ["pii-model-status"] });
@@ -125,7 +125,7 @@ export function PiiModelSettings({ settings }: { settings: AppSettings }) {
           checked={enabled}
           className="accent-blue-600"
           onChange={(event) => {
-            saveMutation.mutate({ ...settings, pii_model_enabled: event.target.checked });
+            saveMutation.mutate({ pii_model_enabled: event.target.checked });
             if (event.target.checked && status?.file_state !== "ready") {
               setNotice("已启用。模型文件尚未就绪，请先下载；启用期间请求会被拦截。");
             }
@@ -220,7 +220,6 @@ export function PiiModelSettings({ settings }: { settings: AppSettings }) {
           className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-[12px] font-semibold text-stone-700 motion-control hover:bg-stone-50"
           onClick={() =>
             saveMutation.mutate({
-              ...settings,
               pii_model_mirror_base_url: mirror.trim() || null,
               pii_model_threshold_percent: Math.max(50, Math.min(99, threshold)),
             })

@@ -1,3 +1,4 @@
+pub mod core_runtime;
 pub(crate) mod account_proxy;
 pub(crate) mod anthropic_thinking;
 pub mod batch_service;

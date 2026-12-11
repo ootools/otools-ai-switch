@@ -355,3 +355,13 @@ describe("SettingsScreen", () => {
     expect(screen.queryByRole("checkbox", { name: "保持 Codex 登录态" })).not.toBeInTheDocument();
   });
 });
+
+it("renders a generic host settings contribution and keeps the core tab order", async () => {
+  window.localStorage.clear();
+  vi.mocked(getSettings).mockResolvedValue({ ...settingsFixture, language: "en" });
+  render(<QueryClientProvider client={createQueryClient()}><I18nProvider initialLanguage="en"><SettingsScreen contributions={[{id:"test:general",slot:"general.host",order:0,render:context=><button onClick={()=>context.onOpenTab("plugins")}>Open contributed plugins</button>}]} /></I18nProvider></QueryClientProvider>);
+  const open=await screen.findByRole("button",{name:"Open contributed plugins"});
+  expect(screen.getAllByRole("tab").map(node=>node.textContent)).toEqual(["General","Agents","Privacy","Network","Notifications","Proxy","Data","Logs","Plugins"]);
+  await userEvent.click(open);
+  expect(screen.getByRole("tab",{name:"Plugins"})).toHaveAttribute("aria-selected","true");
+});

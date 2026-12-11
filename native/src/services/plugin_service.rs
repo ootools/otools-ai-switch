@@ -489,6 +489,7 @@ mod tests {
 
     #[tokio::test]
     async fn review_failed_update_preserves_installed_bytes_and_settings() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         let (_dir, paths) = pack_fixture("atomic-pack").await;
         let source = paths.data_dir.join("source");
         let original = manifest_json("atomic-pack").replace(
@@ -535,6 +536,7 @@ mod tests {
 
     #[tokio::test]
     async fn review_uninstall_invalidates_runtime_even_when_settings_fail() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         let (_dir, paths) = pack_fixture("uninstall-watch").await;
         let source = paths.data_dir.join("source");
         let manifest = manifest_json("uninstall-watch").replace(
@@ -566,6 +568,7 @@ mod tests {
 
     #[tokio::test]
     async fn folder_install_copies_middleware_script() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         let (_dir, paths) = pack_fixture("mw-pack").await;
         let source = paths.data_dir.join("source");
         let json = manifest_json("mw-pack").replace(
@@ -595,6 +598,7 @@ mod tests {
 
     #[tokio::test]
     async fn install_list_disable_and_uninstall_round_trip() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         let (_dir, paths) = pack_fixture("test-pack").await;
         let source = paths.data_dir.join("source");
 
@@ -638,6 +642,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_pack_id_path_traversal() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         let (_dir, paths) = pack_fixture("safe-pack").await;
         let error = PluginService::set_enabled(&paths, "../escape", true)
             .await
@@ -647,6 +652,7 @@ mod tests {
 
     #[tokio::test]
     async fn skips_broken_packs_without_failing_the_list() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         let (_dir, paths) = pack_fixture("safe-pack").await;
         let source = paths.data_dir.join("source");
         PluginService::install_folder(&paths, source.to_str().unwrap())
@@ -664,6 +670,7 @@ mod tests {
 
     #[test]
     fn platform_parse_is_reused_for_preset_validation() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         assert!(PlatformId::parse("codex").is_ok());
         assert!(PlatformId::parse("video").is_err());
     }
@@ -705,22 +712,26 @@ mod tests {
 
     #[tokio::test]
     async fn url_install_allows_missing_sha256() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         assert_advisory_url_install("", None).await;
         assert_advisory_url_install("  \n\t", None).await;
     }
 
     #[tokio::test]
     async fn url_install_warns_about_invalid_sha256_without_blocking() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         assert_advisory_url_install("not-a-sha256", Some("格式")).await;
     }
 
     #[tokio::test]
     async fn url_install_warns_about_mismatched_sha256_without_blocking() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         assert_advisory_url_install(&"0".repeat(64), Some("不匹配")).await;
     }
 
     #[tokio::test]
     async fn url_install_accepts_matching_sha256_case_insensitively() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         assert_advisory_url_install(
             "  FBEA59466D236BCF99B64D8A757EE8AFF5EA3330534FE90402663CA9A42344D6  ",
             None,
@@ -730,6 +741,7 @@ mod tests {
 
     #[tokio::test]
     async fn url_install_still_rejects_invalid_or_oversized_manifests() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         for (bytes, code) in [
             (b"not json".to_vec(), "plugin.manifest_invalid_json"),
             (
@@ -748,6 +760,7 @@ mod tests {
 
     #[tokio::test]
     async fn sha256_verify_rejects_a_changed_file() {
+        let _plugin_guard = crate::services::plugin_middleware::test_lock();
         let dir = tempdir().unwrap();
         let path = dir.path().join("manifest.json");
         tokio::fs::write(&path, b"hello").await.unwrap();

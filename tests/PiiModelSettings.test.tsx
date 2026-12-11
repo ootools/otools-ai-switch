@@ -7,6 +7,7 @@ import {
   cancelPiiModelDownload,
   deletePiiModel,
   getPiiModelStatus,
+  getSettings,
   saveSettings,
   startPiiModelDownload,
   warmPiiModel,
@@ -16,6 +17,7 @@ import type { AppSettings } from "../src/lib/api/types";
 
 vi.mock("../src/lib/api/client", () => ({
   getPiiModelStatus: vi.fn(),
+  getSettings: vi.fn(),
   startPiiModelDownload: vi.fn(),
   cancelPiiModelDownload: vi.fn(),
   deletePiiModel: vi.fn(),
@@ -46,6 +48,8 @@ const settings: AppSettings = {
 
 describe("PiiModelSettings", () => {
   beforeEach(() => {
+    vi.mocked(getSettings).mockReset();
+    vi.mocked(getSettings).mockResolvedValue(settings);
     vi.mocked(getPiiModelStatus).mockReset();
     vi.mocked(getPiiModelStatus).mockResolvedValue({
       supported: true,

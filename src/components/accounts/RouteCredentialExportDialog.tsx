@@ -1,4 +1,4 @@
-import { save } from "@tauri-apps/plugin-dialog";
+import { saveFileDialog as save } from "../../lib/nativeUi";
 import {
   AlertTriangle,
   CheckCircle2,

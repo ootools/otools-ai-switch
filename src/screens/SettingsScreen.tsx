@@ -1,3 +1,6 @@
+import type { SettingsContribution, SettingsTab } from "../app/contributions";
+import { SettingsContributions } from "../app/settings/SettingsContributions";
+import { updateSettings } from "../lib/api/settingsUpdates";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import {
@@ -16,7 +19,6 @@ import { useState } from "react";
 import {
   getRoutePool,
   getSettings,
-  saveSettings,
   setRoutePoolBaselineModels,
 } from "../lib/api/client";
 import {
@@ -37,16 +39,6 @@ import { RouteProxyHttpsSettings } from "../components/settings/route-proxy-http
 import { UsageStorageSettings } from "../components/settings/usage-storage-settings";
 import { OperationLogScreen } from "./OperationLogScreen";
 
-type SettingsTab =
-  | "general"
-  | "agents"
-  | "privacy"
-  | "network"
-  | "notifications"
-  | "proxy"
-  | "data"
-  | "logs"
-  | "plugins";
 
 const tabs: Array<{ key: SettingsTab; labelKey: TranslationKey; icon: ComponentType<{ className?: string }> }> = [
   { key: "general", labelKey: "settings.tabs.general", icon: Settings2 },
@@ -69,7 +61,8 @@ const themeOptions: {
   { value: "dark", labelKey: "settings.theme.dark" },
 ];
 
-type SettingsScreenProps = {
+export type SettingsScreenProps = {
+  contributions?: readonly SettingsContribution[];
   onOpenFeature?: (screen: string) => void;
   modalityVisibility?: ModalityVisibility;
   onModalityVisibilityChange?: (modality: AccountModality, visible: boolean) => void;
@@ -77,6 +70,7 @@ type SettingsScreenProps = {
 
 export function SettingsScreen({
   onOpenFeature,
+  contributions = [],
   modalityVisibility,
   onModalityVisibilityChange,
 }: SettingsScreenProps) {
@@ -111,7 +105,7 @@ export function SettingsScreen({
     },
   });
   const saveMutation = useMutation({
-    mutationFn: saveSettings,
+    mutationFn: updateSettings,
     onSuccess: (settings) => {
       queryClient.setQueryData(["settings"], settings);
       setLanguage(normalizeLanguage(settings.language));
@@ -136,7 +130,7 @@ export function SettingsScreen({
   };
   const handleLanguageChange = (nextLanguage: Language) => {
     setLanguage(nextLanguage);
-    saveMutation.mutate({ ...settings, language: nextLanguage });
+    saveMutation.mutate({ language: nextLanguage });
   };
 
   const PROXY_EXAMPLE = "http://127.0.0.1:7890";
@@ -149,7 +143,6 @@ export function SettingsScreen({
     }
     setProxyError(null);
     saveMutation.mutate({
-      ...settings,
       proxy_enabled: nextEnabled,
       proxy_url: nextUrl.trim() || null,
     });
@@ -175,11 +168,14 @@ export function SettingsScreen({
     setRequestBodyLimitError(false);
     if (value !== requestBodyLimit) {
       saveMutation.mutate(
-        { ...settings, route_proxy_request_body_limit_mib: value },
+        { route_proxy_request_body_limit_mib: value },
         { onSuccess: () => setRequestBodyLimitDraft(null) },
       );
     }
   };
+
+  const contributionContext = { settings, onOpenFeature: onOpenFeature ?? (() => {}), onOpenTab: setActiveTab };
+  const renderContributions = (slot: import("../app/contributions").SettingsSlot) => <SettingsContributions slot={slot} contributions={contributions} context={contributionContext} />;
 
   const cardClass = "space-y-3 rounded-2xl border border-stone-200 bg-white/82 p-4 shadow-sm";
   const inputClass = "rounded-xl border border-stone-200 bg-white px-3 py-2 text-[13px] font-medium text-stone-900 shadow-sm outline-none motion-control focus:border-blue-400 focus:ring-2 focus:ring-blue-100";
@@ -234,6 +230,7 @@ export function SettingsScreen({
           {activeTab === "general" && (
             <div className={cardClass}>
               <h2 className="text-[15px] font-semibold text-stone-950">{t("settings.app.title")}</h2>
+              {renderContributions("general.host")}
               <label className="flex max-w-sm flex-col gap-1.5 text-[12px] font-semibold text-stone-600">
                 <span>{t("settings.language")}</span>
                 <select
@@ -254,7 +251,7 @@ export function SettingsScreen({
                   aria-label={t("settings.theme")}
                   className={inputClass}
                   disabled={saveMutation.isPending}
-                  onChange={(event) => saveMutation.mutate({ ...settings, theme: event.target.value })}
+                  onChange={(event) => saveMutation.mutate({ theme: event.target.value })}
                   value={normalizeThemePreference(settings.theme)}
                 >
                   {themeOptions.map((option) => (
@@ -316,7 +313,7 @@ export function SettingsScreen({
                     checked={settings.long_conversation_enabled ?? false}
                     className="mt-0.5"
                     disabled={saveMutation.isPending}
-                    onChange={(event) => saveMutation.mutate({ ...settings, long_conversation_enabled: event.target.checked })}
+                    onChange={(event) => saveMutation.mutate({ long_conversation_enabled: event.target.checked })}
                     type="checkbox"
                   />
                   <span>{t("settings.longConversation.enable")}</span>
@@ -335,7 +332,7 @@ export function SettingsScreen({
                     onBlur={() => {
                       const value = Number(compactWindowDraft);
                       if (Number.isInteger(value) && value > 0) {
-                        saveMutation.mutate({ ...settings, long_conversation_compact_window: value });
+                        saveMutation.mutate({ long_conversation_compact_window: value });
                       }
                       setCompactWindowDraft(null);
                     }}
@@ -362,7 +359,7 @@ export function SettingsScreen({
                   aria-label={t("settings.privacy.title")}
                   checked={settings.privacy_masking_enabled ?? false}
                   className="accent-blue-600"
-                  onChange={(event) => saveMutation.mutate({ ...settings, privacy_masking_enabled: event.target.checked })}
+                  onChange={(event) => saveMutation.mutate({ privacy_masking_enabled: event.target.checked })}
                   type="checkbox"
                 />
                 开启本地脱敏
@@ -396,7 +393,7 @@ export function SettingsScreen({
                   try {
                     JSON.parse(text);
                     setPrivacyRuleError(false);
-                    saveMutation.mutate({ ...settings, privacy_mask_rules_json: text });
+                    saveMutation.mutate({ privacy_mask_rules_json: text });
                   } catch {
                     setPrivacyRuleError(true);
                   }
@@ -412,7 +409,7 @@ export function SettingsScreen({
             </div>
           )}
 
-          {activeTab === "network" && <RouteProxyHttpsSettings />}
+          {activeTab === "network" && <div className="space-y-3">{renderContributions("network.host")}<RouteProxyHttpsSettings /></div>}
 
           {activeTab === "notifications" && <NotificationSettings settings={settings} />}
 
@@ -501,7 +498,7 @@ export function SettingsScreen({
           )}
 
           {activeTab === "logs" && <OperationLogScreen />}
-          {activeTab === "plugins" && <PluginsSettings />}
+          {activeTab === "plugins" && <div className="space-y-3"><PluginsSettings />{renderContributions("plugins.cards")}</div>}
         </motion.div>
       </MotionPresence>
 

@@ -1,3 +1,4 @@
+import { releaseSubscription } from "./transport/releaseSubscription";
 import { useEffect, useState } from "react";
 import { getRouteProxyActiveAttempts } from "./api/client";
 import type { ActiveProxyAttemptEvent, ActiveProxyAttemptSnapshot } from "./api/types";
@@ -84,7 +85,7 @@ export function useTrafficActivity() {
     void getTransport().subscribe<ActiveProxyAttemptEvent>("route-proxy-active-attempt", onEvent)
       .then((release) => {
         if (disposed) {
-          void release();
+          releaseSubscription(release);
           return;
         }
         unsubscribe = release;
@@ -105,7 +106,7 @@ export function useTrafficActivity() {
       disposed = true;
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisible);
-      if (unsubscribe) void unsubscribe();
+      if (unsubscribe) releaseSubscription(unsubscribe);
     };
   }, [refreshToken]);
 
