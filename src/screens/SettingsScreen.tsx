@@ -498,7 +498,18 @@ export function SettingsScreen({
           )}
 
           {activeTab === "logs" && <OperationLogScreen />}
-          {activeTab === "plugins" && <div className="space-y-3"><PluginsSettings />{renderContributions("plugins.cards")}</div>}
+          {activeTab === "plugins" && (
+            <div className="space-y-3">
+              {onOpenFeature ? (
+                <div className="space-y-3 rounded-xl bg-white p-4 text-xs text-stone-600">
+                  <p>{t("plugins.subtitle")}</p>
+                  <button type="button" className="rounded-lg bg-stone-900 px-3 py-2 font-semibold text-white"
+                    onClick={() => onOpenFeature("Plugins")}>{t("plugins.open")}</button>
+                </div>
+              ) : <PluginsSettings />}
+              {renderContributions("plugins.cards")}
+            </div>
+          )}
         </motion.div>
       </MotionPresence>
 

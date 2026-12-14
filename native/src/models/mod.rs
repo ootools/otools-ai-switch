@@ -1,3 +1,4 @@
+pub mod account_provider;
 pub mod account;
 pub mod batch;
 pub mod config_snapshot;

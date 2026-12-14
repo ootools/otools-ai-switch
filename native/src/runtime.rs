@@ -63,6 +63,7 @@ fn plugin_producers(state: &Arc<AppState>) -> Vec<NamedTask> {
 }
 
 async fn shutdown_services(state: &AppState, owner: &CoreRuntimeOwner) {
+    state.provider_tasks.shutdown();
     let mut core = owner.lock().await;
     let _ = RouteProxyService::force_stop(&state.route_proxy).await;
     crate::web::handlers::shutdown_oauth().await;
@@ -116,6 +117,7 @@ impl PluginRuntime {
                 event_broadcaster: Arc::new(WebEventBroadcaster::new()),
                 config_writes: Default::default(),
                 deeplink_protocols: Default::default(),
+                provider_tasks: Default::default(),
                 close_to_tray: Default::default(),
             });
             let emitter = EventEmitter::Web(state.event_broadcaster.clone());

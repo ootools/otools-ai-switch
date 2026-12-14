@@ -476,6 +476,11 @@ fn metadata(
         metadata.insert("batch_name".to_string(), json!(batch_name));
     }
     if kind == "api" {
+        if let Some(options) = config.get("provider_options")
+            .and_then(crate::services::provider_account::portable_options)
+        {
+            metadata.insert("provider_options".into(), options);
+        }
         for field in [
             "interface_format",
             "responses_custom_tool_compat",

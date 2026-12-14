@@ -344,7 +344,7 @@ export type QuotaRefreshOutcome = {
 /** Which relay panel dialect an account's balance is read with. */
 export type RelayBalanceProvider = "new_api" | "sub2api" | "ai-switch-saas" | "custom";
 
-/** Mirrors `config_json.relay_balance`; an absent block means querying is off. */
+/** Mirrors a built-in `config_json.relay_balance` block. */
 export type RelayBalanceConfig = {
   provider: RelayBalanceProvider;
   endpoint?: string;
@@ -356,9 +356,20 @@ export type RelayBalanceConfig = {
   divisor?: number | null;
 };
 
+/** A provider-owned driver is deliberately opaque to the generic form. */
+export type ProviderBalanceConfig = {
+  driver_id: string;
+  settings?: Record<string, unknown>;
+};
+
+export type RelayBalanceSelectionConfig = RelayBalanceConfig | ProviderBalanceConfig;
+
 /** Mirrors `config_json.relay_balance_snapshot`. Money is a float, not a quota int. */
 export type RelayBalanceSnapshot = {
-  provider: RelayBalanceProvider;
+  /** Present for the built-in relay dialects. */
+  provider?: RelayBalanceProvider;
+  /** Present for a provider-owned balance driver. */
+  driver_id?: string;
   plan_name?: string | null;
   group_name?: string | null;
   remaining?: number | null;
@@ -1059,6 +1070,7 @@ export type ActiveProxyAttemptEvent = {
 };
 
 export type RouteProxyAccountBalance = {
+  account_level?: boolean;
   remaining: number | null;
   unit: string;
   unlimited: boolean;
@@ -1743,6 +1755,129 @@ export type ChainValidation = {
   errors: Array<{ code: string; message: string }>;
 };
 
+export type ProviderHost = { hostname: string; include_subdomains: boolean };
+export type PipelineTarget = {
+  lane: "request" | "response" | "recovery";
+  plugin_id: string;
+  fields: string[];
+};
+export type ProviderScript = { file: "provider.js"; api_version: 1 };
+export type ProviderRequestTemplate = {
+  id: string;
+  method: "GET" | "POST";
+  origin: string;
+  path: string;
+  auth: "none" | "api_key";
+  params: Record<string, string[]>;
+  response_fields: string[];
+};
+export type ProviderTaskInput = { credential_id: string; feature_id: string; request_id: string };
+export type UsageReading = {
+  metric: "tokens" | "requests" | "cost" | "billing" | "quota";
+  value: number; unit: string; scope: "account" | "key" | "workspace" | "plan";
+  start: string; end: string;
+};
+export type ProviderTaskResult = {
+  request_id: string;
+  status: "completed" | "failed" | "cancelled" | "stale" | "unknown";
+  error_code?: string | null;
+  result?: { kind: "models"; value: FetchedRouteModel[] }
+    | { kind: "balance"; value: RelayBalanceSnapshot }
+    | { kind: "usage"; value: UsageReading }
+    | { kind: "action"; value: { status: "completed" | "already_done" | "rejected" } };
+};
+export type ProviderConsent = {
+  feature_id: string; kind: "balance" | "models" | "usage" | "action";
+  granted: boolean; revision: string; origins: string[]; requests: ProviderRequestTemplate[];
+  last?: (Pick<ProviderTaskResult, "status" | "error_code"> & { checked_at: string }) | null;
+};
+type ProviderCallback = { handler: string; requests: ProviderRequestTemplate[] };
+export type ProviderFeature = {
+  id: string;
+  label?: string | null;
+  help?: string;
+  enabled_by_default: boolean;
+} & (
+  | ({ kind: "balance"; setting_choices?: Record<string, string[]>; drivers: string[]; recommended?: string | null } & (ProviderCallback | { handler?: never; requests?: never }))
+  | ({ kind: "models" | "usage" | "action" } & ProviderCallback)
+  | { kind: "pipeline"; targets: PipelineTarget[] }
+);
+export type ProviderDeclaration = {
+  id: string;
+  label: string;
+  template_version: number;
+  hosts: ProviderHost[];
+  presets: string[];
+  features: ProviderFeature[];
+};
+export type RegisteredProvider = ProviderDeclaration & {
+  kind: "api";
+  pack_id: string | null;
+  available: boolean;
+};
+export type ProviderFeatureChange = {
+  id: string;
+  enabled: boolean;
+  driver?: string;
+  /** Built-in settings or opaque settings owned by the selected provider driver. */
+  settings?: Record<string, unknown>;
+};
+export type ProviderDraftInput = {
+  provider: string;
+  base_url: string;
+  selection: "auto" | "manual";
+  template_version: number;
+  credential_id?: string;
+  changes: ProviderFeatureChange[];
+};
+export type ProviderPreview = {
+  revision: string;
+  base_revision: string;
+  template_version: number;
+  changes: Array<{ id: string; before: string | null; after: string }>;
+  conflicts: string[];
+};
+export type ProviderDraft = ProviderDraftInput & Pick<ProviderPreview, "revision" | "base_revision"> & { pipeline_materialized?: boolean };
+export type ProviderMatchInput = { base_url: string; manual?: string | null };
+export type ProviderMatch = {
+  revision: string;
+  status: "manual" | "unique" | "ambiguous" | "none" | "unavailable" | "invalid";
+  candidates: string[];
+  selected: string | null;
+  reason: string;
+};
+export type ProviderCatalog = {
+  revision: string;
+  providers: RegisteredProvider[];
+  warnings: string[];
+  stored_ids: string[];
+};
+
+export type PluginAccountUsage = {
+  id: string;
+  name: string;
+  provider: string;
+  revision: string;
+  editable: boolean;
+  enabled: string[];
+  disabled: string[];
+  bypassed: Array<"request" | "response" | "recovery">;
+};
+export type BuiltinAccountToggle = Pick<PluginAccountUsage, "id" | "revision"> & { plugin_id: string; enabled: boolean };
+
+/** Read-only directory metadata, deliberately not a PluginManifest. */
+export type PluginRegistryEntry = {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  repository: string;
+  tags: string[];
+  downloads: number | null;
+  downloads_7d: number | null;
+};
+export type PluginRegistryIndex = { schema_version: 1; generated_at: string; plugins: PluginRegistryEntry[] };
+
 export type PluginManifest = {
   schema_version: number;
   id: string;
@@ -1752,12 +1887,15 @@ export type PluginManifest = {
   author: string;
   license: string;
   contributes: {
+    provider_script?: ProviderScript;
+    providers?: ProviderDeclaration[];
     provider_presets: PluginProviderPreset[];
     middleware?: PluginMiddlewareContribution | null;
   };
 };
 
 export type PluginSummary = {
+  schema_version?: number;
   id: string;
   version: string;
   name: string;

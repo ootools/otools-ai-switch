@@ -709,6 +709,17 @@ pub async fn dispatch_command(
             } else { to_value(crate::services::failure_rules::decide(&config,status,Some(body.as_bytes()),args.get("transport").and_then(Value::as_bool).unwrap_or(false))) }
         }
         "plugin_middleware_diagnostics" => to_value(crate::services::plugin_host::diagnostics()),
+        "plugin_account_usage" => to_value(
+            crate::services::plugin_center::usage(&state.pool).await.map_err(to_error)?,
+        ),
+        "set_builtin_account_plugin" => {
+            let input = parse_arg(&args, "input")?;
+            to_value(crate::services::plugin_center::toggle(&state.pool, input).await.map_err(to_error)?)
+        }
+        "plugin_registry_read" => {
+            let repository = required_raw_string_arg(&args, "repository")?;
+            to_value(crate::services::plugin_registry::read(&repository).await.map_err(to_error)?)
+        }
         "builtin_plugin_list" => to_value(crate::services::builtin_plugins::list()),
         "builtin_plugin_get" => {
             let id = required_string_arg(&args, "id")?;
@@ -723,6 +734,67 @@ pub async fn dispatch_command(
                     "errors": [{ "code": error.code(), "message": error.to_string() }],
                 })),
             }
+        }
+        "account_provider_run" => {
+            let input = parse_arg(&args, "input")?;
+            to_value(crate::services::provider_tasks::run_account_provider_feature(
+                &state.paths, &state.pool, &state.provider_tasks, input,
+            ).await)
+        }
+        "account_provider_cancel" => {
+            let id = required_string_arg(&args, "requestId")?;
+            to_value(state.provider_tasks.cancel(&id))
+        }
+        "account_provider_consent" | "account_provider_grant" | "account_provider_revoke" => {
+            use crate::services::provider_tasks::{feature_consent, set_grant};
+            let account = required_string_arg(&args, "credentialId")?;
+            let feature = required_string_arg(&args, "featureId")?;
+            if command == "account_provider_consent" {
+                return to_value(feature_consent(&state.paths, &state.pool, &account, &feature).await.map_err(to_error)?);
+            }
+            let reviewed = if command == "account_provider_grant" {
+                Some(required_string_arg(&args, "revision")?)
+            } else { None };
+            set_grant(&state.paths, &state.pool, &account, &feature, reviewed.as_deref()).await.map_err(to_error)?;
+            if reviewed.is_none() {
+                state.provider_tasks.cancel_matching(|_, id, name| id == account && name == feature);
+            }
+            to_value(true)
+        }
+        "account_provider_apply" => {
+            let draft = parse_arg(&args, "providerDraft")?;
+            let _guard = crate::services::plugin_actions::LIFECYCLE.read().await;
+            let catalog = crate::services::plugin_service::PluginService::catalog_under_lock(&state.paths)
+                .await.map_err(to_error)?;
+            to_value(crate::services::provider_account::apply_to_account(&state.pool, &catalog, &draft)
+                .await.map_err(to_error)?)
+        }
+        "account_provider_preview" => {
+            use crate::database::repositories::route_credential_repository::RouteCredentialRepository;
+            use crate::services::provider_account::{preview_account, ProviderDraftInput};
+            let input: ProviderDraftInput = parse_arg(&args, "input")?;
+            let catalog = crate::services::plugin_service::PluginService::provider_catalog(&state.paths)
+                .await.map_err(to_error)?;
+            let current = match &input.credential_id {
+                Some(id) => Some(RouteCredentialRepository::get(&state.pool, id).await.map_err(to_error)?),
+                None => None,
+            };
+            to_value(preview_account(&catalog, &input, current.as_ref()).map_err(to_error)?)
+        }
+        "account_provider_match" => {
+            use crate::services::provider_registry::{match_provider, ProviderMatchInput};
+            let input: ProviderMatchInput = parse_arg(&args, "input")?;
+            let catalog = crate::services::plugin_service::PluginService::provider_catalog(&state.paths)
+                .await.map_err(to_error)?;
+            to_value(match_provider(&catalog, &input.base_url, input.manual.as_deref()))
+        }
+        "account_provider_catalog" => {
+            use crate::database::repositories::route_credential_repository::RouteCredentialRepository;
+            let mut catalog = crate::services::plugin_service::PluginService::provider_catalog(&state.paths)
+                .await.map_err(to_error)?;
+            catalog.stored_ids = RouteCredentialRepository::stored_api_provider_ids(&state.pool)
+                .await.map_err(to_error)?;
+            to_value(catalog)
         }
         "plugin_pack_list" => to_value(
             crate::services::plugin_service::PluginService::list(&state.paths)
@@ -761,6 +833,7 @@ pub async fn dispatch_command(
             crate::services::plugin_service::PluginService::uninstall(&state.paths, &id)
                 .await
                 .map_err(to_error)?;
+            state.provider_tasks.cancel_matching(|pack, _, _| pack == id);
             to_value(true)
         }
         "plugin_pack_set_enabled" => {
@@ -771,6 +844,9 @@ pub async fn dispatch_command(
             )
             .await
             .map_err(to_error)?;
+            if !enabled {
+                state.provider_tasks.cancel_matching(|pack, _, _| pack == id);
+            }
             to_value(true)
         }
         "plugin_pack_list_presets" => to_value(
@@ -899,8 +975,13 @@ pub async fn dispatch_command(
         }
         "create_api_route_credential" => {
             let input: CreateApiRouteCredentialInput = parse_arg(&args, "input")?;
+            let draft = args.get("providerDraft").filter(|v| !v.is_null())
+                .map(|_| parse_arg(&args, "providerDraft")).transpose()?;
+            let _guard = crate::services::plugin_actions::LIFECYCLE.read().await;
+            let catalog = crate::services::plugin_service::PluginService::catalog_under_lock(&state.paths)
+                .await.map_err(to_error)?;
             to_value(
-                RouteCredentialService::create_api(&state.pool, input)
+                RouteCredentialService::create_api_with_catalog(&state.pool, input, &catalog, draft)
                     .await
                     .map_err(to_error)?,
             )
@@ -924,8 +1005,13 @@ pub async fn dispatch_command(
         "update_route_credential" => {
             let id = required_string_arg(&args, "id")?;
             let input: UpdateRouteCredentialInput = parse_arg(&args, "input")?;
+            let draft = args.get("providerDraft").filter(|v| !v.is_null())
+                .map(|_| parse_arg(&args, "providerDraft")).transpose()?;
+            let _guard = crate::services::plugin_actions::LIFECYCLE.read().await;
+            let catalog = crate::services::plugin_service::PluginService::catalog_under_lock(&state.paths)
+                .await.map_err(to_error)?;
             to_value(
-                RouteCredentialService::update(&state.pool, id, input)
+                RouteCredentialService::update_with_catalog(&state.pool, id, input, &catalog, draft)
                     .await
                     .map_err(to_error)?,
             )
@@ -1052,16 +1138,24 @@ pub async fn dispatch_command(
         }
         "refresh_route_credential_relay_balance" => {
             let id = required_string_arg(&args, "id")?;
+            let catalog = crate::services::plugin_service::PluginService::provider_catalog(&state.paths)
+                .await.map_err(to_error)?;
             to_value(
-                RouteRelayBalanceService::refresh_one(&state.pool, id)
+                RouteRelayBalanceService::refresh_one_with_catalog_and_tasks(
+                    &state.pool, id, &catalog, &state.paths, &state.provider_tasks,
+                )
                     .await
                     .map_err(to_error)?,
             )
         }
         "refresh_route_credentials_relay_balance" => {
             let platform = required_string_arg(&args, "platform")?;
+            let catalog = crate::services::plugin_service::PluginService::provider_catalog(&state.paths)
+                .await.map_err(to_error)?;
             to_value(
-                RouteRelayBalanceService::refresh_platform(&state.pool, platform)
+                RouteRelayBalanceService::refresh_platform_with_catalog_and_tasks(
+                    &state.pool, platform, &catalog, &state.paths, &state.provider_tasks,
+                )
                     .await
                     .map_err(to_error)?,
             )
@@ -1827,6 +1921,10 @@ mod tests {
     use std::sync::Arc;
     use tempfile::tempdir;
 
+    mod provider_tests {
+        include!("provider_tests.rs");
+    }
+
     struct TestState {
         _temp: tempfile::TempDir,
         state: Arc<AppState>,
@@ -1844,6 +1942,7 @@ mod tests {
                 config_writes: ConfigWriteRuntimeState::default(),
                 deeplink_protocols:
                     crate::services::deeplink_protocol_service::DeepLinkProtocolRuntime::default(),
+                provider_tasks: Default::default(),
                 close_to_tray: crate::app_state::CloseToTrayRuntime::default(),
                 route_proxy: RouteProxyRuntimeState::default(),
                 event_broadcaster: Arc::new(WebEventBroadcaster::default()),

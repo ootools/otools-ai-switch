@@ -1,8 +1,14 @@
 # 包清单与描述符格式
 
-OTools AI Switch 插件清单为 UTF-8 JSON。顶层清单对未知字段采取严格解析；中间件描述符应只使用宿主定义的字段。入口脚本名固定为 `middleware.js`。
+OTools AI Switch 插件清单为 UTF-8 JSON。顶层清单对未知字段采取严格解析；中间件描述符应只使用宿主定义的字段。中间件入口脚本名固定为 `middleware.js`。
 
-## 最小包
+## Provider V2 包
+
+`schema_version: 2` 可在 `contributes.providers[]` 中注册一个或多个 API Provider；V1 中间件和 `provider_presets` 继续兼容。完整字段、账号开关、请求模板和 `providerStep` 见 [Provider API v1](provider-api.md)。
+
+Provider 包只支持本地文件夹安装。使用专属查询或操作的包必须在清单中声明 `provider_script.file: "provider.js"` 和 `api_version: 1`；脚本不能使用 Node/npm、任意网络请求或宿主私有接口。
+
+## 最小中间件包
 
 ```json
 {
@@ -40,7 +46,7 @@ OTools AI Switch 插件清单为 UTF-8 JSON。顶层清单对未知字段采取�
 
 | 字段 | 说明 |
 |---|---|
-| `schema_version` | 当前必须为 `1`。 |
+| `schema_version` | V1 中间件或预设用 `1`；注册供应商用 `2`。 |
 | `id` | 包的稳定唯一标识；应使用小写字母、数字和连字符。 |
 | `version` | 包版本字符串。升级脚本行为时请同步更新。 |
 | `name` / `description` | 插件列表和账号链中的展示名称与说明。 |

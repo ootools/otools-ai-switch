@@ -2,6 +2,12 @@
 
 `middleware.js` 在每个插件独立的 QuickJS 上下文中运行，脚本可使用全局 `host`（`apiVersion: 1`）。Web `fetch`、Node.js `require` 和 Tauri API 并非插件接口。宿主原生动作需要在描述符中声明对应 capability；声明 capability 不代表所有输入都会脱敏。
 
+## Provider 回调的宿主边界
+
+Provider V2 的 `providerStep(event, ctx)` 是单账号、同步、短时的纯计算入口。它只能返回请求模板、公开业务结果或稳定错误代码；宿主保管 API Key 并执行经过审核的 HTTPS 请求。Provider 脚本没有 `fetch`、Node.js、Tauri、shell 或其他账号访问能力。
+
+请参阅 [Provider API v1](provider-api.md) 了解 `providerStep`、`response_fields`、`setting_choices`、账号授权和任务取消。
+
 ## 值变换 API
 
 | API | 用途 | 必需 capability |

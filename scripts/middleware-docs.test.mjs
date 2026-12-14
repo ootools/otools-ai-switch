@@ -10,6 +10,7 @@ const sdkPath = path.join(root, 'native/src/services/builtin_plugins/sdk.js');
 const guideNames = [
   'README.md',
   'quickstart.md',
+  'provider-api.md',
   'package-format.md',
   'hooks-and-stages.md',
   'host-api.md',

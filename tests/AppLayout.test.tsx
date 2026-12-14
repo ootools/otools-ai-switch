@@ -119,6 +119,17 @@ describe("AppLayout", () => {
     expect(navigate).toHaveBeenCalledWith("Traffic");
   });
 
+  it("places Plugins at the top level outside Other and highlights the route", async () => {
+    const navigate = vi.fn();
+    render(<I18nProvider initialLanguage="zh-CN"><AppLayout activeScreen="Plugins" onNavigate={navigate}
+      onToggleSidebar={vi.fn()} sidebarCollapsed={false}>Plugin center</AppLayout></I18nProvider>);
+    expect(screen.getByRole("button", {name: "其它"})).toHaveAttribute("aria-expanded", "false");
+    const entry = screen.getByRole("button", {name: "插件"});
+    expect(entry).toHaveAttribute("aria-current", "page");
+    await userEvent.click(entry);
+    expect(navigate).toHaveBeenCalledWith("Plugins");
+  });
+
   it("expands the Other group to reveal image, MCP and skills entries", async () => {
     render(
       <I18nProvider initialLanguage="zh-CN">

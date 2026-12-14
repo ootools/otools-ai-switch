@@ -8,6 +8,7 @@ use crate::models::route_credential::{
     DEFAULT_ROUTE_CREDENTIAL_PRIORITY,
 };
 use crate::models::route_credential_model::FailureScope;
+use crate::models::route_relay_balance::read_balance_snapshot;
 use crate::models::route_credential_transfer::RouteCredentialSelectionContext;
 use chrono::Utc;
 use serde_json::Value;
@@ -59,30 +60,14 @@ struct RouteProxyAccountSummaryRow {
 
 fn relay_balance_from_config(config_json: &str) -> Option<RouteProxyAccountBalance> {
     let config: Value = serde_json::from_str(config_json).ok()?;
-    let snapshot = config.get("relay_balance_snapshot")?;
-    let unlimited = snapshot
-        .get("unlimited")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let remaining = snapshot
-        .get("remaining")
-        .and_then(Value::as_f64)
-        .filter(|value| value.is_finite());
-    if !unlimited && remaining.is_none() {
+    let reading = read_balance_snapshot(&config)?;
+    let remaining = reading.remaining();
+    let unlimited = reading.unlimited();
+    let unit = match reading.unit().trim() { "" => "USD", u => u }.to_owned();
+    if !unlimited && remaining.is_none_or(|value| !value.is_finite()) {
         return None;
     }
-    let unit = snapshot
-        .get("unit")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|unit| !unit.is_empty())
-        .unwrap_or("USD")
-        .to_string();
-    Some(RouteProxyAccountBalance {
-        remaining,
-        unit,
-        unlimited,
-    })
+    Some(RouteProxyAccountBalance { remaining, unit, unlimited, account_level: reading.account_level() })
 }
 
 pub struct RouteCredentialRepository;
@@ -459,25 +444,16 @@ async fn create_with_connection(
     // 统一账号池（G-P8 P4a）：凭据一律落在唯一池 `codex`；调用方传入的 platform
     // 是「智能体对接身份」，不再决定存储归属——但仍是 provider 的来源：
     // official 账号的厂商原本就由调用平台表达，api 账号按 base_url 识别预设。
-    let provider = match kind {
-        "official" => match platform {
-            "codex" => "openai",
-            other => other,
-        },
+    let inferred;
+    let provider = match (explicit_provider, kind, platform) {
+        (Some(id), _, _) => id,
+        (_, "official", "codex") => "openai",
+        (_, "official", vendor) => vendor,
         _ => {
-            let lower = config_json.to_ascii_lowercase();
-            if lower.contains("openrouter.ai") {
-                "openrouter"
-            } else if lower.contains("packycode") {
-                "packycode"
-            } else if lower.contains("agentrouter") {
-                "agentrouter"
-            } else {
-                "custom"
-            }
+            inferred = crate::services::provider_registry::builtin_for_config(config_json);
+            &inferred
         }
     };
-    let provider = explicit_provider.unwrap_or(provider);
     let platform = super::route_pool_repository::UNIFIED_POOL_PLATFORM;
     let now = Utc::now().to_rfc3339();
     let id = Uuid::new_v4().to_string();
@@ -645,6 +621,18 @@ async fn create_with_connection(
 }
 
 impl RouteCredentialRepository {
+    pub async fn stored_api_provider_ids(pool: &SqlitePool) -> Result<Vec<String>, AppError> {
+        sqlx::query_scalar("SELECT DISTINCT provider FROM route_credentials WHERE kind = 'api' AND provider <> '' ORDER BY provider")
+            .fetch_all(pool)
+            .await
+            .map_err(|error| AppError::Database {
+                code: "database.stored_api_provider_ids",
+                message: "Could not list saved API providers".into(),
+                details: Some(error.to_string()),
+                recoverable: true,
+            })
+    }
+
     pub async fn list_summaries(
         pool: &SqlitePool,
     ) -> Result<Vec<RouteProxyAccountSummary>, AppError> {
@@ -976,6 +964,10 @@ impl RouteCredentialRepository {
                 recoverable: true,
             });
         }
+        // Replacement/import cannot carry over host consent, even if the
+        // imported provider and its serialized settings happen to be identical.
+        sqlx::query("DELETE FROM plugin_scoped_state WHERE account_id=? AND plugin_id LIKE 'provider-grant:%'")
+            .bind(id).execute(&mut **tx).await.map_err(|e|database_error("database.provider_grant","Could not clear replaced account permissions",e))?;
         // Same reasoning as the account-level reset above: a model parked while
         // the old key was failing must not stay parked once the key has been
         // replaced. A model the user paused by hand is their decision, so it
@@ -1589,9 +1581,158 @@ impl RouteCredentialRepository {
         id: &str,
         input: &UpdateRouteCredentialInput,
     ) -> Result<RouteCredential, AppError> {
+        Self::update_checked(pool, id, input, None).await
+    }
+
+    /// Do not hold a transaction during I/O. Re-read after the response and merge
+    /// only the reading. A note edit is harmless; different query inputs, a
+    /// newer reading or a deactivated account invalidate the result.
+    pub(crate) async fn commit_balance_snapshot(
+        pool: &SqlitePool,
+        original: &RouteCredential,
+        snapshot: Value,
+        still_current: impl FnOnce(&RouteCredential, &Value) -> bool,
+    ) -> Result<RouteCredential, AppError> {
+        Self::commit_balance_snapshot_inner(pool, original, snapshot, None, still_current).await
+    }
+
+    pub(crate) async fn commit_balance_snapshot_with_grant(
+        pool: &SqlitePool,
+        original: &RouteCredential,
+        snapshot: Value,
+        expected_grant: (String, String),
+        still_current: impl FnOnce(&RouteCredential, &Value) -> bool,
+    ) -> Result<RouteCredential, AppError> {
+        Self::commit_balance_snapshot_inner(pool, original, snapshot, Some(expected_grant), still_current).await
+    }
+
+    async fn commit_balance_snapshot_inner(
+        pool: &SqlitePool,
+        original: &RouteCredential,
+        snapshot: Value,
+        expected_grant: Option<(String, String)>,
+        still_current: impl FnOnce(&RouteCredential, &Value) -> bool,
+    ) -> Result<RouteCredential, AppError> {
+        use crate::models::route_relay_balance::RELAY_BALANCE_SNAPSHOT_KEY as SNAPSHOT;
+        let failure = |err| database_error("database.balance_snapshot", "Could not save balance reading", err);
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(failure)?;
+        let mut current = Self::get_tx(&mut tx, &original.id).await?;
+        let mut cfg: Value = serde_json::from_str(&current.config_json)?;
+        let before: Value = serde_json::from_str(&original.config_json)?;
+        let grant_is_current = if let Some((namespace, expected)) = expected_grant {
+            sqlx::query_scalar::<_, String>(
+                "SELECT value_json FROM plugin_scoped_state
+                 WHERE account_id = ? AND plugin_id = ? AND state_key = 'consent'",
+            )
+            .bind(&current.id)
+            .bind(namespace)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(failure)?
+            .is_some_and(|actual| actual == expected)
+        } else {
+            true
+        };
+        if current.kind != "api" || current.archived_at.is_some() || current.status == "revoked"
+            || current.provider != original.provider || !cfg.is_object()
+            || cfg[SNAPSHOT] != before[SNAPSHOT] || !grant_is_current
+            || !still_current(&current, &cfg)
+        {
+            return Err(AppError::Validation {
+                code: "provider.reading_stale",
+                message: "账号、授权或余额设置已变化，本次查询结果已丢弃。".into(),
+                details: None,
+                recoverable: true,
+            });
+        }
+        cfg[SNAPSHOT] = snapshot;
+        current.config_json = cfg.to_string();
+        current.updated_at = Utc::now().to_rfc3339();
+        sqlx::query("UPDATE route_credentials SET config_json = ?, updated_at = ? WHERE id = ?")
+            .bind(&current.config_json)
+            .bind(&current.updated_at)
+            .bind(&current.id)
+            .execute(&mut *tx).await.map_err(failure)?;
+        tx.commit().await.map_err(failure)?;
+        Ok(current)
+    }
+
+    // A restored URL/key/selection must never resurrect a previous grant. Compare
+    // the actual persisted binding, not the caller's draft. This runs in the same
+    // short transaction as the edit and leaves other features/receipts alone.
+    async fn invalidate_changed_grants(
+        tx: &mut Transaction<'_,Sqlite>, before:&RouteCredential, provider:&str,
+        config:&str, secret:&str,
+    ) -> Result<(),AppError> {
+        if !crate::models::account_provider::is_pack_provider(&before.provider) {return Ok(());}
+        let parse=|raw:&str| serde_json::from_str::<Value>(raw).unwrap_or_default();
+        let old=parse(&before.config_json);
+        let next=parse(config);
+        let all=before.provider!=provider || old["base_url"]!=next["base_url"] || old["proxy_url"]!=next["proxy_url"]
+            || parse(&before.secret_payload_json)["api_key"]!=parse(secret)["api_key"];
+        let features=|cfg:&Value|cfg["provider_options"]["features"].clone();
+        if !all && old["relay_balance"]==next["relay_balance"] && features(&old)==features(&next) {return Ok(());}
+        let fail=|err|database_error("database.provider_grant","Could not invalidate provider permission",err);
+        let ids=sqlx::query_scalar::<_,String>("SELECT plugin_id FROM plugin_scoped_state WHERE account_id=? AND plugin_id LIKE 'provider-grant:%' AND state_key='consent'")
+            .bind(&before.id).fetch_all(&mut **tx).await.map_err(fail)?;
+        let prefix=format!("provider-grant:{}:",before.provider);
+        for id in ids {
+            let Some(feature)=id.strip_prefix(&prefix) else {continue};
+            if all || old["provider_options"]["features"][feature]!=next["provider_options"]["features"][feature]
+                || (old["relay_balance"]["driver_id"]==format!("{}:{feature}",before.provider) && old["relay_balance"]!=next["relay_balance"]) {
+                sqlx::query("DELETE FROM plugin_scoped_state WHERE account_id=? AND plugin_id=? AND state_key='consent'")
+                    .bind(&before.id).bind(&id).execute(&mut **tx).await.map_err(fail)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A reviewed edit must not rewrite secrets, status, or failure counters.
+    pub(crate) async fn save_reviewed_config(
+        pool: &SqlitePool,
+        expected: &RouteCredential,
+        provider: &str,
+        config: &str,
+    ) -> Result<String, AppError> {
+        let db=|e|database_error("database.route_credential_update","Could not save reviewed configuration",e);
+        let mut tx=pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let updated = Utc::now().to_rfc3339();
+        let result = sqlx::query(
+            "UPDATE route_credentials SET provider = ?, config_json = ?, updated_at = ?
+             WHERE id = ? AND kind = ? AND status != 'revoked'
+               AND updated_at = ? AND config_json = ? AND provider = ?",
+        )
+        .bind(provider)
+        .bind(config)
+        .bind(&updated)
+        .bind(&expected.id)
+        .bind(&expected.kind)
+        .bind(&expected.updated_at)
+        .bind(&expected.config_json)
+        .bind(&expected.provider)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| database_error("database.route_credential_update", "Could not save reviewed configuration", e))?;
+        if result.rows_affected() != 1 {
+            return Err(crate::services::provider_account::stale());
+        }
+        Self::invalidate_changed_grants(&mut tx,expected,provider,config,&expected.secret_payload_json).await?;
+        tx.commit().await.map_err(db)?;
+        Ok(updated)
+    }
+
+    pub async fn update_checked(
+        pool: &SqlitePool,
+        id: &str,
+        input: &UpdateRouteCredentialInput,
+        expected: Option<&RouteCredential>,
+    ) -> Result<RouteCredential, AppError> {
         let now = Utc::now().to_rfc3339();
 
         let quota = quota_columns_from_config_json(&input.config_json);
+        let db=|e|database_error("database.route_credential_update","Could not update route credential",e);
+        let mut tx=pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let before=sqlx::query_as::<_,RouteCredential>(SINGLE_SELECT).bind(id).fetch_optional(&mut *tx).await.map_err(db)?;
         let result = sqlx::query(
             "UPDATE route_credentials
              SET display_name = ?, email = ?, status = ?, route_priority = ?,
@@ -1609,7 +1750,8 @@ impl RouteCredentialRepository {
                  reset_primary = ?, reset_weekly = ?,
                  quota_remaining = ?, quota_limit = ?,
                  quota_used = ?, quota_updated_at = ?, updated_at = ?
-            WHERE id = ? AND status != 'revoked'",
+            WHERE id = ? AND status != 'revoked'
+              AND (? IS NULL OR (updated_at = ? AND config_json = ? AND provider = ?))",
         )
         .bind(&input.display_name)
         .bind(&input.email)
@@ -1633,7 +1775,11 @@ impl RouteCredentialRepository {
         .bind(quota.quota_updated_at)
         .bind(&now)
         .bind(id)
-        .execute(pool)
+        .bind(expected.map(|row| &row.updated_at))
+        .bind(expected.map(|row| &row.updated_at))
+        .bind(expected.map(|row| &row.config_json))
+        .bind(expected.map(|row| &row.provider))
+        .execute(&mut *tx)
         .await
         .map_err(|err| AppError::Database {
             code: "database.route_credential_update",
@@ -1642,6 +1788,9 @@ impl RouteCredentialRepository {
             recoverable: true,
         })?;
 
+        if result.rows_affected() == 0 && expected.is_some() {
+            return Err(crate::services::provider_account::stale());
+        }
         if result.rows_affected() == 0 {
             return Err(AppError::Validation {
                 code: "validation.route_credential_not_found",
@@ -1651,6 +1800,10 @@ impl RouteCredentialRepository {
             });
         }
 
+        if let Some(row)=before {
+            Self::invalidate_changed_grants(&mut tx,&row,input.provider.as_deref().unwrap_or(&row.provider),&input.config_json,&input.secret_payload_json).await?;
+        }
+        tx.commit().await.map_err(db)?;
         Self::get(pool, id).await
     }
 
@@ -2802,6 +2955,8 @@ mod tests {
             "Unlimited balance",
             r#"{"relay_balance_snapshot":{"remaining":null,"unit":"USD","unlimited":true,"provider":"new_api","source_url":"https://panel.example","checked_at":"2026-11-29T00:00:00Z"}}"#,
         ).await;
+        let shared = create_api_credential_with_config(&pool,"codex","Shared balance",
+            r#"{"relay_balance_snapshot":{"driver_id":"relay:main:wallet","remaining":0,"unit":"CNY","unlimited":false,"account_level":true,"source_url":"https://panel.example","checked_at":"2026-11-29T00:00:00Z"}}"#).await;
         let empty = create_api_credential(&pool, "codex", "No balance").await;
         let invalid = create_api_credential_with_config(
             &pool,
@@ -2825,6 +2980,7 @@ mod tests {
             find(&unlimited.id)["balance"],
             serde_json::json!({ "remaining": null, "unit": "USD", "unlimited": true }),
         );
+        assert_eq!(find(&shared.id)["balance"],serde_json::json!({"remaining":0.0,"unit":"CNY","unlimited":false,"account_level":true}));
         assert!(find(&empty.id).get("balance").is_none());
         assert!(find(&invalid.id).get("balance").is_none());
         assert!(rows.iter().all(|row| row.get("config_json").is_none()));

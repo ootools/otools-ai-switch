@@ -62,6 +62,10 @@ import {
   routeConfigWriteIsStale,
   writeRouteProxyConfigs,
   previewExternalClientImport,
+  accountProviderCatalog,
+  matchAccountProvider,
+  previewAccountProvider,
+  applyAccountProvider,
   pluginPackListPresets,
   pluginPackList,
   builtinPluginList,
@@ -162,6 +166,10 @@ vi.mock("../src/lib/api/client", () => ({
   routeConfigWriteIsStale: vi.fn(),
   writeRouteProxyConfigs: vi.fn(),
   previewExternalClientImport: vi.fn(),
+  accountProviderCatalog: vi.fn(),
+  matchAccountProvider: vi.fn(),
+  previewAccountProvider: vi.fn(),
+  applyAccountProvider: vi.fn(),
   pluginPackListPresets: vi.fn(),
   pluginPackList: vi.fn(),
   builtinPluginList: vi.fn(),
@@ -691,12 +699,28 @@ describe("AccountsScreen", () => {
     expect(screen.queryByLabelText("显示请求耗时")).not.toBeInTheDocument();
   });
 
+  it("saves ordinary retry settings directly into the existing recovery plugin", async () => {
+    vi.mocked(updateRouteCredential).mockResolvedValue(credentialsFixture[1]);
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "编辑 API Account" }));
+    await openFormTab("请求处理");
+    expect(screen.getByRole("button", { name: "普通模式" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("tab", { name: "请求方向" })).toBeNull();
+    fireEvent.change(await screen.findByLabelText("失败重试 额外重试次数"), { target: { value: "5" } });
+    await userEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => expect(updateRouteCredential).toHaveBeenCalled());
+    const saved = JSON.parse(vi.mocked(updateRouteCredential).mock.calls[0][1].config_json);
+    expect(saved.pipeline.recovery.chain.filter((p: { id: string }) => p.id === "builtin.recovery.retry"))
+      .toEqual([expect.objectContaining({ config: expect.objectContaining({ retry_count: 5 }) })]);
+  });
+
   it("opens compact request-processing settings with one visible direction", async () => {
     renderScreen();
     await screen.findByText("Team Account");
     await userEvent.click(screen.getByRole("button", { name: "编辑 Team Account" }));
 
     await userEvent.click(await screen.findByRole("tab", { name: "请求处理" }));
+    await userEvent.click(screen.getByRole("button", { name: "高级模式" }));
     expect(screen.getAllByRole("button", { name: "原样透传" })).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: "AI Switch 处理" })).toHaveLength(2);
     expect(screen.getByRole("tab", { name: "响应与异常" })).toHaveAttribute("aria-selected", "true");
@@ -721,6 +745,7 @@ describe("AccountsScreen", () => {
     await screen.findByText("Team Account");
     await userEvent.click(screen.getByRole("button", { name: "编辑 Team Account" }));
     await userEvent.click(await screen.findByRole("tab", { name: "请求处理" }));
+    await userEvent.click(screen.getByRole("button", { name: "高级模式" }));
     await userEvent.click(screen.getByRole("tab", { name: "请求方向" }));
 
     const passthrough = screen.getAllByRole("button", { name: "原样透传" })[0];
@@ -749,6 +774,7 @@ describe("AccountsScreen", () => {
     await screen.findByText("Team Account");
     await userEvent.click(screen.getByRole("button", { name: "编辑 Team Account" }));
     await userEvent.click(await screen.findByRole("tab", { name: "请求处理" }));
+    await userEvent.click(screen.getByRole("button", { name: "高级模式" }));
     await userEvent.click(screen.getByRole("tab", { name: "请求方向" }));
 
     await userEvent.click(await screen.findByRole("button", { name: "添加中间件" }));
@@ -780,6 +806,7 @@ describe("AccountsScreen", () => {
     await screen.findByText("Team Account");
     await userEvent.click(screen.getByRole("button", { name: "编辑 Team Account" }));
     await userEvent.click(await screen.findByRole("tab", { name: "请求处理" }));
+    await userEvent.click(screen.getByRole("button", { name: "高级模式" }));
     await userEvent.click(screen.getByRole("tab", { name: "请求方向" }));
 
     await userEvent.click(await screen.findByRole("button", { name: "添加中间件" }));
@@ -977,6 +1004,10 @@ describe("AccountsScreen", () => {
     vi.mocked(importOfficialRouteCredentialsFromFiles).mockReset();
     vi.mocked(importOfficialRouteCredentialsFromText).mockReset();
     vi.mocked(previewExternalClientImport).mockReset();
+    vi.mocked(accountProviderCatalog).mockResolvedValue({ revision: "initial", providers: [], stored_ids: [], warnings: [] });
+    vi.mocked(matchAccountProvider).mockResolvedValue({ status: "none", selected: null, candidates: [], reason: "", revision: "initial" });
+    vi.mocked(previewAccountProvider).mockReset();
+    vi.mocked(applyAccountProvider).mockReset();
     vi.mocked(pluginPackListPresets).mockReset();
     vi.mocked(pluginPackListPresets).mockResolvedValue([]);
     vi.mocked(pluginPackList).mockResolvedValue([]);
@@ -3346,6 +3377,209 @@ describe("AccountsScreen", () => {
     expect(saved.turn_reminder_text).toBe("preserve existing text setting");
   });
 
+  function mockProviderPackage() {
+    vi.mocked(accountProviderCatalog).mockResolvedValue({ revision: "demo", stored_ids: ["absent:main"], warnings: [], providers: [{
+      id: "demo:main", label: "Demo Relay", kind: "api", pack_id: "demo", available: true,
+      hosts: [{hostname: "api.example.com", include_subdomains: false}], presets: [], template_version: 1,
+      features: [{ id: "wallet", kind: "balance", enabled_by_default: false, recommended: "sub2api", drivers: ["new_api", "sub2api"] }],
+    }] });
+    vi.mocked(matchAccountProvider).mockResolvedValue({revision: "demo", status: "unique", selected: "demo:main", candidates: ["demo:main"], reason: "exact_host"});
+    vi.mocked(previewAccountProvider).mockResolvedValue({revision: "demo", template_version: 1, base_revision: "row", conflicts: [], changes: [{id: "provider",before:"custom",after:"demo:main"}]});
+  }
+
+  it("applies only checked provider reviews and reports conflicts per account", async () => {
+    mockProviderPackage();
+    const accounts = ["A", "B", "C"].map((name) => ({ ...credentialsFixture[1], id: name, display_name: `Relay ${name}` }));
+    vi.mocked(listRouteCredentials).mockResolvedValue(accounts);
+    vi.mocked(applyAccountProvider).mockRejectedValueOnce({ code: "provider.preview_stale" }).mockResolvedValueOnce("C");
+    renderScreen();
+    for (const row of accounts) await userEvent.click(await screen.findByLabelText(`选择 ${row.display_name}`));
+    await userEvent.click(await screen.findByRole("button", { name: "预览供应商配置" }));
+    const review = within(await screen.findByRole("dialog", { name: "预览供应商配置" }));
+    const apply = await review.findByRole("button", { name: "应用到 0 个账号" });
+    expect(apply).toBeDisabled();
+    for (const row of accounts) expect(await review.findByLabelText(`应用到 ${row.display_name}`)).not.toBeChecked();
+    expect(applyAccountProvider).not.toHaveBeenCalled();
+    await userEvent.click(review.getByLabelText("应用到 Relay A"));
+    await userEvent.click(review.getByLabelText("应用到 Relay C"));
+    await userEvent.click(review.getByRole("button", { name: "应用到 2 个账号" }));
+    expect(await review.findByText("已应用")).toBeInTheDocument();
+    expect(review.getByText(/配置已变化/)).toBeInTheDocument();
+    const applied = vi.mocked(applyAccountProvider).mock.calls.map(([draft]) => draft);
+    expect(applied.map((draft) => draft.credential_id)).toEqual(["A", "C"]);
+    expect(applied[0]).toMatchObject({ provider: "demo:main", base_revision: "row", changes: [] });
+    expect(JSON.stringify(applied)).not.toContain("sk-test");
+    expect(updateRouteCredential).not.toHaveBeenCalled();
+  });
+
+  it("drops credentials and manual provider selection when cancelling an API draft without dropping the URL", async () => {
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
+    await userEvent.selectOptions(screen.getByLabelText("API 账号来源"), "packycode");
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "fixture-key" } });
+    fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "https://example.test/v1" } });
+    await userEvent.click(screen.getByRole("button", { name: "关闭新增账号" }));
+    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
+    expect(screen.getByLabelText("API Key")).toHaveValue("");
+    expect(screen.getByLabelText("API 账号来源")).toHaveValue("");
+    expect(screen.getByLabelText("Base URL")).toHaveValue("https://example.test/v1");
+  });
+
+  it("resolves an immediate create before the provider debounce has finished", async () => {
+    mockProviderPackage();
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
+    fireEvent.change(screen.getByLabelText("API 账号名称"), { target: { value: "Fast" } });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "fixture-key" } });
+    fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "https://api.example.com/v1" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存账号" }));
+    await waitFor(() => expect(createApiRouteCredential).toHaveBeenCalled());
+    expect(vi.mocked(createApiRouteCredential).mock.calls[0][0].provider).toBe("demo:main");
+    expect(vi.mocked(createApiRouteCredential).mock.calls[0][1]?.provider).toBe("demo:main");
+  });
+
+  it("prefills the registered provider only for a new account and keeps queries off", async () => {
+    mockProviderPackage();
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
+    fireEvent.change(screen.getByLabelText("Base URL"), { target: {value: "https://api.example.com/v1"} });
+    await waitFor(()=>expect(screen.getByLabelText("API 账号来源")).toHaveValue("demo:main"));
+    expect(screen.queryByRole("option",{name:/absent:main/})).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Base URL")).toHaveValue("https://api.example.com/v1");
+    await userEvent.type(screen.getByLabelText("API 账号名称"),"Relay");
+    await userEvent.type(screen.getByLabelText("API Key"),"fixture-key");
+    await userEvent.click(screen.getByRole("button",{name:"保存账号"}));
+    await waitFor(()=>expect(createApiRouteCredential).toHaveBeenCalled());
+    const [input,review] = vi.mocked(createApiRouteCredential).mock.calls[0];
+    expect(input).toMatchObject({provider:"demo:main",relay_balance_provider:null});
+    expect(review).toMatchObject({provider:"demo:main",selection:"auto",revision:"demo",changes:[]});
+    expect(JSON.stringify(vi.mocked(previewAccountProvider).mock.calls)).not.toContain("fixture-key");
+  });
+
+  it("previews the selected custom balance configuration only when the provider declares it", async () => {
+    mockProviderPackage();
+    vi.mocked(accountProviderCatalog).mockResolvedValue({ revision: "demo", stored_ids: [], warnings: [], providers: [{
+      id: "demo:main", label: "Demo Relay", kind: "api", pack_id: "demo", available: true,
+      hosts: [], presets: [], template_version: 1, features: [{ id: "wallet", kind: "balance",
+        enabled_by_default: false, drivers: ["custom", "new_api"], recommended: "custom" }],
+    }] });
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
+    fireEvent.change(screen.getByLabelText("API 账号名称"), { target: { value: "Custom" } });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "fixture-key" } });
+    fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "https://api.example.com/v1" } });
+    await openFormTab("高级");
+    await userEvent.click(await screen.findByLabelText("创建 余额查询 自定义"));
+    fireEvent.change(screen.getByLabelText("创建 余额查询请求 URL"), { target: { value: "https://api.example.com/usage" } });
+    fireEvent.change(screen.getByLabelText("创建 余额查询剩余额度路径"), { target: { value: "data.balance" } });
+    await userEvent.click(screen.getByRole("button", { name: "保存账号" }));
+    await waitFor(() => expect(createApiRouteCredential).toHaveBeenCalled());
+    const [input, review] = vi.mocked(createApiRouteCredential).mock.calls[0];
+    expect(input.relay_balance_provider).toBeNull();
+    expect(review?.changes).toEqual([{ id: "wallet", enabled: true, driver: "custom",
+      settings: { provider: "custom", endpoint: "https://api.example.com/usage", remaining_path: "data.balance" } }]);
+    expect(JSON.stringify(vi.mocked(previewAccountProvider).mock.calls)).not.toContain("fixture-key");
+  });
+
+  it("preserves unavailable balance settings during unrelated edits and never queries them", async () => {
+    const block = { driver_id: "gone:main:wallet", settings: { region: 2 } };
+    const row = { ...credentialsFixture[1], config_json: JSON.stringify({ base_url: "https://api.example.com/v1",
+      interface_format: "openai", model_mappings: [], relay_balance: block }) };
+    vi.mocked(listRouteCredentials).mockResolvedValue([row]);
+    vi.mocked(updateRouteCredential).mockResolvedValue(row);
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "编辑 API Account" }));
+    await openFormTab("高级");
+    expect(screen.getByText(/不可用.*gone:main:wallet/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "立即查询" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => expect(updateRouteCredential).toHaveBeenCalled());
+    expect(JSON.parse(vi.mocked(updateRouteCredential).mock.calls.at(-1)![1].config_json).relay_balance).toEqual(block);
+  });
+
+  function mockRecipe() {
+    mockProviderPackage();
+    vi.mocked(accountProviderCatalog).mockResolvedValue({ revision: "demo", stored_ids: [], warnings: [], providers: [{
+      id: "demo:main", label: "Demo Relay", kind: "api", pack_id: "demo", available: true,
+      hosts: [], presets: [], template_version: 1, features: [{ id: "tools", kind: "pipeline", label: "工具转换",
+        enabled_by_default: true, targets: [{ lane: "request", plugin_id: "builtin.request.customToolCompat", fields: [] }] }],
+    }] });
+  }
+
+  it("lets a new account opt out of an identified provider recipe", async () => {
+    mockRecipe();
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
+    fireEvent.change(screen.getByLabelText("API 账号名称"), { target: { value: "No recipe" } });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "fixture-key" } });
+    const item = await screen.findByRole("checkbox", { name: "启用 工具转换" });
+    expect(item).toBeChecked();
+    await userEvent.click(item);
+    await userEvent.click(screen.getByRole("button", { name: "保存账号" }));
+    await waitFor(() => expect(createApiRouteCredential).toHaveBeenCalled());
+    expect(vi.mocked(createApiRouteCredential).mock.calls[0][1]?.changes).toEqual([]);
+  });
+
+  it("stages a provider action only for the edited account without granting or running", async () => {
+    mockProviderPackage();
+    const account = { ...credentialsFixture[1], provider: "demo:main" };
+    vi.mocked(listRouteCredentials).mockResolvedValue([account]);
+    vi.mocked(updateRouteCredential).mockResolvedValue(account);
+    vi.mocked(accountProviderCatalog).mockResolvedValue({ revision: "demo", stored_ids: [], warnings: [], providers: [{
+      id: "demo:main", label: "Demo Relay", kind: "api", pack_id: "demo", available: true, hosts: [], presets: [], template_version: 1,
+      features: [{ id:"redeem",label:"领取",kind:"action",handler:"go",enabled_by_default:false,requests:[] }],
+    }] });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      renderScreen();
+      await userEvent.click(await screen.findByRole("button", {name:"编辑 API Account"}));
+      await userEvent.click(await screen.findByRole("switch", {name:"启用 领取"}));
+      expect(previewAccountProvider).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole("button",{name:"保存修改"}));
+      await waitFor(()=>expect(updateRouteCredential).toHaveBeenCalled());
+      expect(vi.mocked(updateRouteCredential).mock.calls[0][2]).toMatchObject({ credential_id: account.id, changes:[{id:"redeem",enabled:true}] });
+      expect(confirm).toHaveBeenCalledOnce();
+    } finally { confirm.mockRestore(); }
+  });
+
+  it("stages only checked recipe targets and lets later account edits win", async () => {
+    mockRecipe();
+    vi.mocked(updateRouteCredential).mockResolvedValue(credentialsFixture[1]);
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "编辑 API Account" }));
+    const item = await screen.findByRole("checkbox", { name: "启用 工具转换" });
+    expect(item).not.toBeChecked();
+    await userEvent.click(item);
+    await userEvent.click(screen.getByRole("button", { name: "查看差异" }));
+    await userEvent.click(await screen.findByRole("button", { name: "应用到此账号" }));
+    expect(vi.mocked(previewAccountProvider).mock.calls[0][0].changes).toEqual([{ id: "tools", enabled: true }]);
+    await openFormTab("请求处理");
+    const toggle = screen.getByRole("switch", { name: /工具转换/ });
+    expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
+    await userEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => expect(updateRouteCredential).toHaveBeenCalled());
+    const [, input, review] = vi.mocked(updateRouteCredential).mock.calls[0];
+    expect(JSON.parse(input.config_json).pipeline.request.chain).toContainEqual(expect.objectContaining({ id: "builtin.request.customToolCompat", enabled: false }));
+    expect(review).toMatchObject({ pipeline_materialized: true, base_revision: "row" });
+  });
+
+  it("only previews and stages an existing account after explicit choices", async () => {
+    mockProviderPackage();
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button",{name:"编辑 API Account"}));
+    const view=await screen.findByRole("button",{name:"查看差异"});
+    expect(screen.getByLabelText("编辑 API 账号来源")).toHaveValue("custom");
+    expect(previewAccountProvider).not.toHaveBeenCalled();
+    await userEvent.click(view);
+    await userEvent.click(await screen.findByRole("button",{name:"应用到此账号"}));
+    expect(screen.getByLabelText("编辑 API 账号来源")).toHaveValue("demo:main");
+    expect(updateRouteCredential).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button",{name:"保存修改"}));
+    await waitFor(()=>expect(updateRouteCredential).toHaveBeenCalled());
+    expect(vi.mocked(updateRouteCredential).mock.calls[0][2]).toMatchObject({credential_id:"cred-api-1",base_revision:"row",provider:"demo:main"});
+  });
+
   it("creates and edits API account provider independently of the wire protocol", async () => {
     renderScreen();
     await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
@@ -5226,6 +5460,7 @@ describe("AccountsScreen", () => {
     renderScreen();
     await userEvent.click(await screen.findByRole("button", { name: "编辑 API Account" }));
     await openFormTab("请求处理");
+    await userEvent.click(screen.getByRole("button", { name: "高级模式" }));
     await userEvent.click(screen.getByRole("tab",{name:"请求方向"}));
     await userEvent.click(screen.getByRole("button",{name:"配置 请求头设置"}));
 
@@ -5690,6 +5925,18 @@ describe("AccountsScreen", () => {
     expect(await screen.findByText(/刚改的这些要先保存/)).toBeInTheDocument();
   });
 
+  it("clears a panel credential when the account Base URL changes before saving", async () => {
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "新增账号" }));
+    await openFormTab("高级");
+    await userEvent.click(screen.getByLabelText("创建 余额查询 new-api"));
+    fireEvent.change(screen.getByLabelText("创建 余额查询面板访问令牌"), { target: { value: "fixture-panel" } });
+    await openFormTab("基础");
+    fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "https://second.example.test/v1" } });
+    await openFormTab("高级");
+    expect(screen.getByLabelText("创建 余额查询面板访问令牌")).toHaveValue("");
+  });
+
   it("sends the panel access token when creating a new-api relay account", async () => {
     renderScreen();
 
@@ -6128,6 +6375,49 @@ describe("AccountsScreen", () => {
     await waitFor(() => expect(icon).not.toHaveClass("animate-spin"));
   });
 
+  it("keeps B's drawer and save independent when A's balance invalidation finishes late", async () => {
+    const account = (name: string, remaining: number) => ({
+      ...credentialsFixture[1], id: name, display_name: `Relay ${name}`,
+      config_json: JSON.stringify({
+        base_url: "https://panel.example.test/v1", interface_format: "openai", model_mappings: [],
+        relay_balance: { provider: "new_api" },
+        relay_balance_snapshot: { provider: "new_api", remaining, unit: "USD",
+          source_url: "https://panel.example.test/api/usage/token/", checked_at: "2026-09-02T12:00:00Z" },
+      }),
+    });
+    const a = account("A", 5), b = account("B", 17);
+    vi.mocked(listRouteCredentials).mockResolvedValue([a, b]);
+    vi.mocked(refreshRouteCredentialRelayBalance).mockResolvedValue({
+      credential: account("A", 93), updated: true, source: "new_api", message: null,
+    });
+    vi.mocked(updateRouteCredential).mockResolvedValue(b);
+    const client = createQueryClient();
+    renderScreen("codex", "out_of_pool", false, client);
+    await userEvent.click(await screen.findByRole("button", { name: "编辑 Relay A" }));
+    await openFormTab("高级");
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const invalidate = vi.spyOn(client, "invalidateQueries").mockReturnValueOnce(pending);
+    await userEvent.click(screen.getByRole("button", { name: "立即查询" }));
+    await waitFor(() => expect(invalidate).toHaveBeenCalled());
+    await userEvent.click(screen.getByLabelText("关闭编辑账号"));
+    await userEvent.click(await screen.findByRole("button", { name: "编辑 Relay B" }));
+    await openFormTab("高级");
+    const drawer = within(screen.getByRole("dialog"));
+    expect(drawer.getByText(/\$17\.00/)).toBeVisible();
+    await act(async () => { finish(); await pending; });
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(drawer.queryByText(/\$93\.00/)).toBeNull();
+    expect(drawer.getByText(/\$17\.00/)).toBeVisible();
+    await openFormTab("基础");
+    fireEvent.change(screen.getByLabelText("编辑账号名称"), { target: { value: "Renamed B" } });
+    await userEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => expect(updateRouteCredential).toHaveBeenCalled());
+    const [id, input] = vi.mocked(updateRouteCredential).mock.calls.at(-1)!;
+    expect(id).toBe(b.id);
+    expect(JSON.parse(input.config_json).relay_balance_snapshot.remaining).toBe(17);
+  });
+
   it("spins the drawer's 立即查询 icon while that account's balance query runs", async () => {
     const relayAccount = {
       ...credentialsFixture[1],
@@ -6297,6 +6587,7 @@ describe("AccountsScreen", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "编辑 Team Account" }));
     await openFormTab("请求处理");
+    await userEvent.click(screen.getByRole("button", { name: "高级模式" }));
     await userEvent.click(screen.getByRole("tab",{name:"请求方向"}));
     await userEvent.click(screen.getByRole("button",{name:"添加中间件"}));
     await userEvent.click(screen.getByRole("button",{name:"添加 请求头设置"}));

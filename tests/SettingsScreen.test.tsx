@@ -181,6 +181,15 @@ describe("SettingsScreen", () => {
     );
   });
 
+  it("links the old settings entry to the shared plugin center when navigation is available", async () => {
+    const onOpenFeature = vi.fn();
+    renderSettings(<SettingsScreen onOpenFeature={onOpenFeature} />);
+    await openTab("插件");
+    await userEvent.click(await screen.findByRole("button", { name: "打开插件中心" }));
+    expect(onOpenFeature).toHaveBeenCalledWith("Plugins");
+    expect(pluginPackList).not.toHaveBeenCalled();
+  });
+
   it("opens the plugins tab and shows the pack manager", async () => {
     renderSettings();
     await openTab("插件");

@@ -19,18 +19,18 @@
 use crate::error::AppError;
 use crate::models::pipeline::PipelineConfig;
 use crate::paths::AppPaths;
+use crate::services::builtin_plugins::BuiltinPluginDescriptor;
 use base64::Engine as _;
 use rquickjs::{Context, Function, Object, Runtime};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 const HOOK_TIMEOUT: Duration = Duration::from_millis(50);
-const MIDDLEWARE_FILE: &str = "middleware.js";
 const MAX_SCRIPT_BYTES: usize = 256 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(3);
 const FETCH_MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -73,29 +73,170 @@ pub struct ChainOutcome {
 pub struct PluginMiddleware {
     plugins: std::collections::HashMap<String, Arc<LoadedPlugin>>,
 }
-pub struct LoadedPlugin {
-    pub descriptor: Option<crate::services::builtin_plugins::BuiltinPluginDescriptor>,
-    engine: Mutex<PluginEngine>,
+
+pub(super) enum MiddlewareScript {
+    Legacy(String),
+    Provider(String),
 }
+
+pub struct LoadedPlugin {
+    pub descriptor: Option<BuiltinPluginDescriptor>,
+    engine: Execution,
+}
+
+enum Execution {
+    Cached(Mutex<PluginEngine>),
+    // Only immutable, verified code survives a V2 invocation.
+    Isolated(String),
+}
+
 struct PluginEngine {
     context: Context,
     runtime: Runtime,
 }
+
 impl LoadedPlugin {
     fn invoke(&self, name: &str, a: String, b: String, c: String) -> Option<String> {
-        blocking_host(|| self.invoke_blocking(name, a, b, c))
+        blocking_host(|| match &self.engine {
+            Execution::Cached(engine) => engine
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .invoke(name, a, b, c),
+            Execution::Isolated(script) => {
+                let descriptor = self.descriptor.as_ref()?;
+                PluginEngine::load(&descriptor.id, script, Some(descriptor), true)
+                    .ok()?
+                    .invoke(name, a, b, c)
+            }
+        })
     }
-    fn invoke_blocking(&self, name: &str, a: String, b: String, c: String) -> Option<String> {
-        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+
+    #[cfg(test)]
+    fn cached_engine(&self) -> std::sync::MutexGuard<'_, PluginEngine> {
+        let Execution::Cached(engine) = &self.engine else {
+            panic!("expected a legacy engine");
+        };
+        engine.lock().unwrap()
+    }
+}
+
+impl PluginEngine {
+    fn load(
+        id: &str,
+        script: &str,
+        descriptor: Option<&BuiltinPluginDescriptor>,
+        isolated: bool,
+    ) -> Result<Self, AppError> {
+        let runtime = Runtime::new()
+            .map_err(|error| app_error("plugin.js_runtime_failed", error.to_string()))?;
+        runtime.set_memory_limit(64 * 1024 * 1024);
+        let context = Context::full(&runtime)
+            .map_err(|error| app_error("plugin.js_context_failed", error.to_string()))?;
+        let capabilities = descriptor
+            .map(|d| d.capabilities.as_slice())
+            .unwrap_or_default();
+        // V2 evaluates top-level code for every invocation. Only the hook,
+        // never initialization, may perform network or diagnostic I/O.
+        let active = Arc::new(AtomicBool::new(!isolated));
+        let fetch_active = active.clone();
+        let log_active = active.clone();
+        let can_compress = capabilities.iter().any(|c| c == "codec.brotli");
+        let can_fetch = capabilities.iter().any(|c| c == "network.image");
+        let log_id = id.to_owned();
+        let can_log = capabilities.iter().any(|c| c == "diagnostics.log");
+        let deadline = Instant::now() + Duration::from_millis(200);
+        runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+        let loaded = context.with(|ctx| {
+            let host = Object::new(ctx.clone())?;
+            host.set(
+                "compressBrotli",
+                Function::new(ctx.clone(), move |raw_base64: String| -> String {
+                    let result = (|| -> Option<Value> {
+                        if !can_compress {
+                            return None;
+                        }
+                        let bytes = base64::engine::general_purpose::STANDARD.decode(raw_base64).ok()?;
+                        let compressed = crate::services::brotli_codec::compress(&bytes).ok()?;
+                        Some(json!({
+                            "__aiSwitchBytes": base64::engine::general_purpose::STANDARD.encode(compressed),
+                            "__aiSwitchHeaders": { "content-encoding": "br", "content-length": null }
+                        }))
+                    })();
+                    result.map(|value| value.to_string()).unwrap_or_else(|| "null".into())
+                })?,
+            )?;
+            host.set(
+                "fetchAsDataUrl",
+                Function::new(ctx.clone(), move |url: String| {
+                    if can_fetch && fetch_active.load(Ordering::Relaxed) {
+                        fetch_image_data_url(url)
+                    } else {
+                        None
+                    }
+                })?,
+            )?;
+            host.set(
+                "log",
+                Function::new(ctx.clone(), move |level: String, message: String| {
+                    if can_log && log_active.load(Ordering::Relaxed) {
+                        crate::services::plugin_host::log(&log_id, &level, &message);
+                    }
+                })?,
+            )?;
+            host.set(
+                "matchRules",
+                Function::new(ctx.clone(), |rules: String, event: String| -> String {
+                    use crate::services::failure_rules::{evaluate, FailureRule};
+                    use crate::services::response_failure_service::SemanticResponseFailure;
+                    let rules = serde_json::from_str::<Vec<FailureRule>>(&rules).unwrap_or_default();
+                    let event: Value = serde_json::from_str(&event).unwrap_or_else(|_| json!({}));
+                    let failure = SemanticResponseFailure {
+                        code: event["code"].as_str().map(str::to_owned),
+                        error_type: event["type"].as_str().map(str::to_owned),
+                        message: event["message"].as_str().unwrap_or("").into(),
+                    };
+                    let status = event["status"].as_u64().and_then(|v| u16::try_from(v).ok());
+                    let transport = event["transport"].as_bool().unwrap_or(false);
+                    serde_json::to_string(&evaluate(&rules, status, Some(&failure), transport))
+                        .unwrap_or_else(|_| "{}".into())
+                })?,
+            )?;
+            ctx.globals().set("__host", host)?;
+            ctx.eval::<(), _>("globalThis.__aiSwitchHooks = {};")?;
+            ctx.eval::<(), _>(RUN_CHAIN_SCRIPT)?;
+            ctx.eval::<(), _>(RUN_POLICIES_SCRIPT)?;
+            ctx.eval::<(), _>(include_str!("builtin_plugins/sdk.js"))?;
+            let wrapped = format!(
+                "globalThis.__aiSwitchHooks[{id:?}] = (function() {{\n\
+                 \"use strict\";\n{script}\n\
+                 return {{\n\
+                 onRequest: typeof onRequest === \"function\" ? onRequest : null,\n\
+                 onRequestHeaders: typeof onRequestHeaders === \"function\" ? onRequestHeaders : null,\n\
+                 onResponse: typeof onResponse === \"function\" ? onResponse : null,\n\
+                 onFailure: typeof onFailure === \"function\" ? onFailure : null,\n\
+                 onComplete: typeof onComplete === \"function\" ? onComplete : null,\n\
+                 onResponseHeaders: typeof onResponseHeaders === \"function\" ? onResponseHeaders : null,\n\
+                 onStreamEvent: typeof onStreamEvent === \"function\" ? onStreamEvent : null,\n\
+                 policy: typeof policy === \"function\" ? policy : null\n\
+                 }};\n}} )();"
+            );
+            ctx.eval::<(), _>(wrapped)
+        });
+        runtime.set_interrupt_handler(None);
+        loaded.map_err(|e| app_error("plugin.js_load_failed", e.to_string()))?;
+        active.store(true, Ordering::Relaxed);
+        Ok(Self { context, runtime })
+    }
+
+    fn invoke(&self, name: &str, a: String, b: String, c: String) -> Option<String> {
         let deadline = Instant::now() + HOOK_TIMEOUT;
-        engine
-            .runtime
+        self.runtime
             .set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
-        let result = engine.context.with(|ctx| {
+        let result = self.context.with(|ctx| {
             let function: Function = ctx.globals().get(name).ok()?;
             function.call((a, b, c)).ok()
         });
-        engine.runtime.set_interrupt_handler(None);
+        self.runtime.set_interrupt_handler(None);
         result
     }
 }
@@ -144,7 +285,7 @@ pub fn loaded(id: &str) -> Option<Arc<LoadedPlugin>> {
     ensure_ready();
     middleware().plugins.get(id).cloned()
 }
-pub fn descriptor(id: &str) -> Option<crate::services::builtin_plugins::BuiltinPluginDescriptor> {
+pub fn descriptor(id: &str) -> Option<BuiltinPluginDescriptor> {
     loaded(id).and_then(|p| p.descriptor.clone())
 }
 /// Serialized with publication: an older build can never mark a newer generation ready.
@@ -163,7 +304,7 @@ fn publish_generation(generation: u64, next: PluginMiddleware) -> bool {
     true
 }
 
-fn is_public_ip(ip: IpAddr) -> bool {
+pub(super) fn is_public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => {
             let o = v.octets();
@@ -295,8 +436,8 @@ impl PluginMiddleware {
     fn read_sources(
         paths: &AppPaths,
     ) -> (
-        Vec<(String, String)>,
-        Vec<crate::services::builtin_plugins::BuiltinPluginDescriptor>,
+        Vec<(String, MiddlewareScript)>,
+        Vec<BuiltinPluginDescriptor>,
     ) {
         let enabled: BTreeSet<String> = std::fs::read_to_string(&paths.settings_file)
             .ok()
@@ -311,42 +452,22 @@ impl PluginMiddleware {
             .into_iter()
             .collect();
         let mut descriptors = crate::services::builtin_plugins::list();
-        let mut sources: Vec<(String, String)> =
-            crate::services::builtin_plugins::embedded_sources()
-                .into_iter()
-                .map(|(id, script)| (id.to_string(), script.to_string()))
-                .collect();
+        let mut sources: Vec<_> = crate::services::builtin_plugins::embedded_sources()
+            .into_iter()
+            .map(|(id, script)| (id.to_string(), MiddlewareScript::Legacy(script.to_string())))
+            .collect();
         for id in enabled {
-            if crate::models::plugin::validate_pack_id(&id).is_err() {
-                continue;
-            }
-            let path = paths.plugins_dir.join(&id).join(MIDDLEWARE_FILE);
-            let Ok(bytes) = std::fs::read(&path) else {
-                continue;
-            };
-            if bytes.len() > MAX_SCRIPT_BYTES {
-                continue;
-            }
-            if let Ok(script) = String::from_utf8(bytes) {
-                let manifest = std::fs::read(paths.plugins_dir.join(&id).join("plugin.json"))
-                    .ok()
-                    .and_then(|b| crate::models::plugin::parse_manifest(&b).ok());
-                if let Some(d) = manifest
-                    .filter(|m| m.id == id)
-                    .and_then(|m| m.middleware_descriptor())
-                {
-                    sources.push((d.id.clone(), script));
-                    descriptors.push(d);
-                }
+            if let Some((d, script)) = super::plugin_service::middleware_source(paths, &id) {
+                sources.push((d.id.clone(), script));
+                descriptors.push(d);
             }
         }
         sources.sort_by(|a, b| a.0.cmp(&b.0));
         (sources, descriptors)
     }
 
-    /// Rebuild the JS context from embedded builtins plus enabled third-party
-    /// packs. Hooks are stored per plugin id so an account chain can invoke
-    /// only the selected ones.
+    /// Cache built-in and V1 engines and take a verified source snapshot for V2.
+    /// An account chain invokes only the selected plugins.
     pub fn configure(paths: &AppPaths) -> Result<(), AppError> {
         blocking_host(|| Self::configure_locked(paths, false))
     }
@@ -372,111 +493,44 @@ impl PluginMiddleware {
         let mut next = Self::default();
         let (sources, descriptors) = with_package_lock(|| Self::read_sources(paths));
         for (id, script) in sources {
-            let runtime = Runtime::new()
-                .map_err(|error| app_error("plugin.js_runtime_failed", error.to_string()))?;
-            runtime.set_memory_limit(64 * 1024 * 1024);
-            let context = Context::full(&runtime)
-                .map_err(|error| app_error("plugin.js_context_failed", error.to_string()))?;
-            let capabilities = descriptors
-                .iter()
-                .find(|d| d.id == id)
-                .map(|d| d.capabilities.clone())
-                .unwrap_or_default();
-            let can_compress = capabilities.iter().any(|c| c == "codec.brotli");
-            let can_fetch = capabilities.iter().any(|c| c == "network.image");
-            let log_id = id.clone();
-            let can_log = capabilities.iter().any(|c| c == "diagnostics.log");
-            let deadline = Instant::now() + Duration::from_millis(200);
-            runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
-            let loaded=context.with(|ctx| {
-                let host = Object::new(ctx.clone())?;
-                host.set(
-                    "compressBrotli",
-                    Function::new(ctx.clone(), move |raw_base64: String| -> Result<String, rquickjs::Error> {
-                        if !can_compress {return Ok("null".into());}
-                        let result = (|| -> Option<Value> {
-                            let bytes = base64::engine::general_purpose::STANDARD.decode(raw_base64).ok()?;
-                            let compressed = crate::services::brotli_codec::compress(&bytes).ok()?;
-                            Some(json!({
-                                "__aiSwitchBytes": base64::engine::general_purpose::STANDARD.encode(compressed),
-                                "__aiSwitchHeaders": { "content-encoding": "br", "content-length": null }
-                            }))
-                        })();
-                        Ok(result.map(|value| value.to_string()).unwrap_or_else(|| "null".into()))
-                    })?,
-                )?;
-                host.set(
-                    "fetchAsDataUrl",
-                    Function::new(ctx.clone(), move |url: String| -> Option<String> { if can_fetch {fetch_image_data_url(url)} else {None} })?,
-                )?;
-                host.set(
-                    "log",
-                    Function::new(ctx.clone(), move |level: String, message: String| {
-                        if can_log {crate::services::plugin_host::log(&log_id,&level,&message);}
-                    })?,
-                )?;
-                host.set("matchRules",Function::new(ctx.clone(),|rules:String,event:String|->String {
-                    let rules=serde_json::from_str::<Vec<crate::services::failure_rules::FailureRule>>(&rules).unwrap_or_default();
-                    let event:Value=serde_json::from_str(&event).unwrap_or_else(|_|json!({}));
-                    let failure=crate::services::response_failure_service::SemanticResponseFailure {code:event["code"].as_str().map(str::to_owned),error_type:event["type"].as_str().map(str::to_owned),message:event["message"].as_str().unwrap_or("").into()};
-                    serde_json::to_string(&crate::services::failure_rules::evaluate(&rules,event["status"].as_u64().and_then(|v|u16::try_from(v).ok()),Some(&failure),event["transport"].as_bool().unwrap_or(false))).unwrap_or_else(|_|"{}".into())
-                })?)?;
-                ctx.globals().set("__host", host)?;
-                ctx.eval::<(), _>("globalThis.__aiSwitchHooks = {};")?;
-                ctx.eval::<(), _>(RUN_CHAIN_SCRIPT)?;
-                ctx.eval::<(), _>(RUN_POLICIES_SCRIPT)?;
-                ctx.eval::<(), _>(include_str!("builtin_plugins/sdk.js"))?;
-                    let wrapped = format!(
-                        "globalThis.__aiSwitchHooks[{id:?}] = (function() {{\n\
-                         \"use strict\";\n{script}\n\
-                         return {{\n\
-                         onRequest: typeof onRequest === \"function\" ? onRequest : null,\n\
-                         onRequestHeaders: typeof onRequestHeaders === \"function\" ? onRequestHeaders : null,\n\
-                         onResponse: typeof onResponse === \"function\" ? onResponse : null,\n\
-                         onFailure: typeof onFailure === \"function\" ? onFailure : null,\n\
-                         onComplete: typeof onComplete === \"function\" ? onComplete : null,\n\
-                         onResponseHeaders: typeof onResponseHeaders === \"function\" ? onResponseHeaders : null,\n\
-                         onStreamEvent: typeof onStreamEvent === \"function\" ? onStreamEvent : null,\n\
-                         policy: typeof policy === \"function\" ? policy : null\n\
-                         }};\n}} )();"
-                    );
-                    ctx.eval::<(), _>(wrapped)?;
-                Ok::<(), rquickjs::Error>(())
-            })
-            ;
-            runtime.set_interrupt_handler(None);
-            match loaded {
-                Ok(()) => {
-                    let descriptor = descriptors.iter().find(|d| d.id == id).cloned();
-                    next.plugins.insert(
-                        id,
-                        Arc::new(LoadedPlugin {
-                            descriptor,
-                            engine: Mutex::new(PluginEngine { context, runtime }),
-                        }),
-                    );
+            let descriptor = descriptors.iter().find(|d| d.id == id).cloned();
+            let engine = match script {
+                MiddlewareScript::Provider(script) => Execution::Isolated(script),
+                MiddlewareScript::Legacy(script) => {
+                    match PluginEngine::load(&id, &script, descriptor.as_ref(), false) {
+                        Ok(engine) => Execution::Cached(Mutex::new(engine)),
+                        Err(error) if error.code() == "plugin.js_load_failed" => {
+                            crate::services::plugin_host::log(
+                                &id,
+                                "error",
+                                &format!("Plugin load failed: {error}"),
+                            );
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    }
                 }
-                Err(error) => crate::services::plugin_host::log(
-                    &id,
-                    "error",
-                    &format!("Plugin load failed: {error}"),
-                ),
-            }
+            };
+            next.plugins
+                .insert(id, Arc::new(LoadedPlugin { descriptor, engine }));
         }
         Ok(next)
     }
-    pub fn validate_package(
-        manifest: &crate::models::plugin::PluginManifest,
-        script: &[u8],
-    ) -> Result<(), AppError> {
+    pub(super) fn script_text(script: &[u8]) -> Result<&str, AppError> {
         if script.len() > MAX_SCRIPT_BYTES {
             return Err(app_error(
                 "plugin.script_too_large",
                 "中间件脚本不能超过 256 KiB".into(),
             ));
         }
-        let text = std::str::from_utf8(script)
-            .map_err(|e| app_error("plugin.script_utf8", e.to_string()))?;
+        std::str::from_utf8(script).map_err(|e| app_error("plugin.script_utf8", e.to_string()))
+    }
+
+    pub fn validate_package(
+        manifest: &crate::models::plugin::PluginManifest,
+        script: &[u8],
+    ) -> Result<(), AppError> {
+        let text = Self::script_text(script)?;
         let runtime =
             Runtime::new().map_err(|e| app_error("plugin.js_runtime_failed", e.to_string()))?;
         runtime.set_memory_limit(64 * 1024 * 1024);
@@ -504,9 +558,8 @@ impl PluginMiddleware {
     }
 }
 
-/// Precompiled JS runner. Compiled once in `configure`, invoked via
-/// `Function::call` with no script compilation at request time. It parses the
-/// body/ctx/entries once, walks the whole chain, and returns one tagged result.
+/// Installed once per JS context. V2 creates one context per invocation;
+/// legacy and built-in plugins keep their precompiled runners.
 const RUN_CHAIN_SCRIPT: &str = r#"
 globalThis.__aiSwitchRunChain = function (bodyJson, ctxJson, entriesJson) {
   "use strict";
@@ -826,7 +879,7 @@ pub fn policy_chain(entries: &[(String, Value)], ctx: &Value) -> Option<Value> {
     guard.run_policies(&refs, ctx)
 }
 
-/// Run every chain entry whose plugin stage matches `stage`, in one JS call.
+/// Run each matching chain entry once for this stage.
 /// Shipped and installed descriptors both declare stages, hooks and capabilities.
 pub fn apply_chain(
     pipeline: &PipelineConfig,
@@ -1188,6 +1241,213 @@ mod tests {
         assert!(!policy.failover_enabled);
     }
 
+    async fn install_dual(paths: &AppPaths, script: &str, defaults: Value, version: u32) {
+        use crate::services::plugin_service::PluginService;
+        let folder = paths.data_dir.join("dual-source");
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = json!({
+            "schema_version":2, "id":"dual", "version":version.to_string(), "name":"Dual",
+            "description":"test", "author":"test", "license":"MIT",
+            "contributes":{
+                "middleware":{"file":"middleware.js", "descriptor":{
+                    "id":"dual", "name":"dual", "description":"test", "lane":"both", "kind":"transform",
+                    "stage":"perAttempt", "stages":["preBridge","response"], "hooks":["onRequest","onResponse"],
+                    "capabilities":["request.transform","response.transform","diagnostics.log"], "defaults":defaults
+                }},
+                "providers":[{"id":"main","label":"Dual","template_version":version,
+                    "features":[{"id":"convert","kind":"pipeline","label":"Conversion","targets":[
+                        {"lane":"request","plugin_id":"pack:dual"}, {"lane":"response","plugin_id":"pack:dual"}]}]}]
+            }
+        });
+        std::fs::write(folder.join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(folder.join("middleware.js"), script).unwrap();
+        let pack = PluginService::install_folder(paths, folder.to_str().unwrap())
+            .await
+            .unwrap();
+        assert!(!pack.enabled);
+        PluginService::set_enabled(paths, "dual", true)
+            .await
+            .unwrap();
+        PluginMiddleware::configure(paths).unwrap();
+    }
+
+    fn dual_config(config: Value) -> PipelineConfig {
+        serde_json::from_value(json!({"version":2,"request":{"mode":"process","chain":[
+            {"id":"pack:dual", "enabled":true, "config":config}
+        ]}}))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn provider_review_middleware_invocations_do_not_share_js_state() {
+        let _guard = test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_data_dir(dir.path().into());
+        let script = r#"
+            let runs = 0;
+            function onRequest(body, ctx) {
+                globalThis.calls = (globalThis.calls || 0) + 1;
+                body.runs = ++runs;
+                body.calls = globalThis.calls;
+                body.owner = ctx.config.owner;
+                return body;
+            }
+        "#;
+        install_dual(&paths, script, json!({}), 1).await;
+        for owner in ["A", "B", "A"] {
+            let pipeline = dual_config(json!({"owner":owner}));
+            let result = apply_chain(&pipeline, b"{}", "perAttempt", &json!({}));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&result.bytes).unwrap(),
+                json!({"owner":owner,"runs":1,"calls":1})
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn provider_review_middleware_initialization_has_no_host_side_effects() {
+        let _guard = test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_data_dir(dir.path().into());
+        let script = r#"
+            __host.log("info", "dual-init");
+            function onRequest(b) { __host.log("info", "dual-hook"); return b; }
+        "#;
+        install_dual(&paths, script, json!({}), 1).await;
+        let messages = || {
+            crate::services::plugin_host::diagnostics()
+                .into_iter()
+                .filter(|row| row["plugin"] == "pack:dual" && row["kind"] == "log")
+                .map(|row| row["message"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert!(messages().is_empty());
+        apply_chain(&dual_config(json!({})), b"{}", "perAttempt", &json!({}));
+        assert_eq!(messages(), vec![json!("dual-hook")]);
+    }
+
+    #[tokio::test]
+    async fn provider_review_middleware_only_pack_requires_confirmed_content() {
+        use crate::services::plugin_service::PluginService;
+        let _guard = test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_data_dir(dir.path().into());
+        let script = "function onRequest(b){b.rev=1;return b;}";
+        install_dual(&paths, script, json!({}), 1).await;
+        let pipeline = dual_config(json!({}));
+        let run = || apply_chain(&pipeline, b"{}", "perAttempt", &json!({})).bytes;
+        assert_eq!(run(), br#"{"rev":1}"#);
+        std::fs::write(
+            paths.plugins_dir.join("dual/middleware.js"),
+            "function onRequest(b){b.rev=2;return b;}",
+        )
+        .unwrap();
+        PluginMiddleware::configure(&paths).unwrap();
+        assert_eq!(run(), b"{}");
+        assert!(
+            !PluginService::get_detail(&paths, "dual")
+                .await
+                .unwrap()
+                .enabled
+        );
+        assert!(!PluginService::list(&paths).await.unwrap()[0].enabled);
+        let catalog = PluginService::provider_catalog(&paths).await.unwrap();
+        assert!(catalog
+            .providers
+            .iter()
+            .any(|p| p.id == "dual:main" && !p.available));
+        assert!(PluginService::set_enabled(&paths, "dual", true)
+            .await
+            .is_err());
+        install_dual(&paths, script, json!({}), 1).await;
+        assert_eq!(run(), br#"{"rev":1}"#);
+    }
+
+    #[tokio::test]
+    async fn provider_review_existing_pipeline_does_not_inherit_new_defaults() {
+        use crate::services::plugin_service::PluginService;
+        let _guard = test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_data_dir(dir.path().into());
+        let script = "function onRequest(b,c){b.level=c.config.level; if(c.config.rewrite)b.rewritten=true; return b;}";
+        let old = dual_config(json!({"level":2}));
+        let run = |pipeline: &PipelineConfig| {
+            serde_json::from_slice::<Value>(
+                &apply_chain(pipeline, b"{}", "perAttempt", &json!({})).bytes,
+            )
+            .unwrap()
+        };
+        install_dual(&paths, script, json!({"level":2}), 1).await;
+        assert_eq!(run(&old), json!({"level":2}));
+        install_dual(&paths, script, json!({"level":4,"rewrite":true}), 2).await;
+        assert_eq!(run(&old), json!({"level":2}));
+        let fresh = PluginService::list(&paths)
+            .await
+            .unwrap()
+            .remove(0)
+            .middleware_descriptor
+            .unwrap();
+        assert_eq!(
+            run(&dual_config(fresh.defaults)),
+            json!({"level":4,"rewritten":true})
+        );
+    }
+
+    #[tokio::test]
+    async fn provider_pipeline_once_per_stage() {
+        use crate::services::provider_account::{
+            apply_reviewed, preview_account, ProviderDraft, ProviderDraftInput,
+        };
+        let _guard = test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_data_dir(dir.path().into());
+        let script = r#"
+            function onRequest(b) { b.req = (b.req || 0) + 1; return b; }
+            function onResponse(b) { b.res = (b.res || 0) + 1; return b; }
+        "#;
+        install_dual(&paths, script, json!({"level":2}), 1).await;
+        let catalog = crate::services::plugin_service::PluginService::provider_catalog(&paths)
+            .await
+            .unwrap();
+        let input: ProviderDraftInput = serde_json::from_value(json!({"provider":"dual:main","selection":"manual",
+            "template_version":1,"base_url":"https://example.test","changes":[{"id":"convert","enabled":true}]})).unwrap();
+        let info = preview_account(&catalog, &input, None).unwrap();
+        assert!(info
+            .changes
+            .iter()
+            .any(|c| c["id"] == "convert" && c["after"] == "on"));
+        let draft = ProviderDraft {
+            input,
+            revision: info.revision,
+            base_revision: info.base_revision,
+            pipeline_materialized: false,
+        };
+        let mut config = json!({"base_url":"https://example.test","pipeline":{"version":2,"catalog_revision":1,
+            "request":{"chain":[{"id":"pack:gone","config":{"private":5}}]},
+            "response":{"chain":[{"id":"pack:dual","enabled":false,"config":{"private_field":42}}]}}});
+        for _ in 0..2 {
+            apply_reviewed(&mut config, "dual:main", None, &draft, &catalog).unwrap();
+        }
+        let p = crate::models::pipeline::resolve_pipeline(&config.to_string());
+        assert_eq!(p.request.chain.len(), 2);
+        assert_eq!(p.request.chain[0].config["private"], 5);
+        assert_eq!(p.request.chain[1].config["level"], 2);
+        assert_eq!(p.response.chain.len(), 1);
+        assert_eq!(p.response.chain[0].config["private_field"], 42);
+        let mut bytes = b"{}".to_vec();
+        for stage in ["perAttempt", "preBridge", "response"] {
+            bytes = apply_chain(&p, &bytes, stage, &json!({})).bytes;
+        }
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({"req":2,"res":1})
+        );
+        config["pipeline"]["response"]["mode"] = json!("passthrough");
+        let original = config.clone();
+        assert!(apply_reviewed(&mut config, "dual:main", None, &draft, &catalog).is_err());
+        assert_eq!(config, original);
+    }
+
     #[test]
     fn review_direction_isolation_and_noop_preserves_bytes() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1263,7 +1523,7 @@ mod tests {
         let (entered, rx) = std::sync::mpsc::channel();
         let (release, wait) = std::sync::mpsc::channel();
         {
-            let engine = slow.engine.lock().unwrap();
+            let engine = slow.cached_engine();
             engine.context.with(|ctx| {
                 let host: Object = ctx.globals().get("__host").unwrap();
                 host.set(
@@ -1360,7 +1620,7 @@ mod tests {
         PluginMiddleware::configure(&paths).unwrap();
         let binding = loaded("pack:blocking").unwrap();
         {
-            let engine = binding.engine.lock().unwrap();
+            let engine = binding.cached_engine();
             engine.context.with(|ctx| {
                 let host: Object = ctx.globals().get("__host").unwrap();
                 host.set(

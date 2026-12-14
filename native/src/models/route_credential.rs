@@ -356,6 +356,8 @@ impl AccountProvider {
 /// Safe balance metadata derived from a saved relay balance snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RouteProxyAccountBalance {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub account_level: bool,
     pub remaining: Option<f64>,
     pub unit: String,
     pub unlimited: bool,

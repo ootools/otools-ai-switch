@@ -1,8 +1,8 @@
 //! Install/list/enable plugin packs.
 //!
 //! Packs contain `<data_dir>/plugins/<id>/plugin.json`, an optional declared
-//! `middleware.js`, and a tiny `install.json` recording the source. Folder
-//! installs validate and copy scripts; URL installs accept JSON manifests only.
+//! `middleware.js` and/or `provider.js`, and `install.json` recording the source.
+//! Folder installs validate and copy scripts; URL installs accept V1 JSON only.
 //! Enabled ids live in the settings blob.
 
 use crate::error::AppError;
@@ -30,12 +30,18 @@ const INSTALL_FILE: &str = "install.json";
 #[serde(deny_unknown_fields)]
 struct InstallInfo {
     source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    installation: Option<String>,
 }
 
 impl Default for InstallInfo {
     fn default() -> Self {
         Self {
             source: "local".to_string(),
+            fingerprint: None,
+            installation: None,
         }
     }
 }
@@ -63,29 +69,246 @@ fn pack_dir(paths: &AppPaths, id: &str) -> Result<PathBuf, AppError> {
     Ok(paths.plugins_dir.join(id))
 }
 
-async fn read_install_info(dir: &Path) -> InstallInfo {
-    let path = dir.join(INSTALL_FILE);
-    match tokio::fs::read_to_string(&path).await {
-        Ok(contents) => serde_json::from_str(&contents).unwrap_or_default(),
-        Err(_) => InstallInfo::default(),
+// Files are always opened by host-owned, fixed names. Do not trust an
+// in-package path, a link/reparse point, or a size observed before opening.
+fn linked(m: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if m.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    m.file_type().is_symlink()
+}
+
+fn package_file(dir: &Path, file: &str) -> Result<Vec<u8>, AppError> {
+    use std::io::Read;
+    let path = dir.join(file);
+    let reject = || {
+        validation(
+            "plugin.file_invalid",
+            format!("插件文件 {file} 无效、越界或超过 256 KiB。"),
+        )
+    };
+    let meta = std::fs::symlink_metadata(&path).map_err(|_| reject())?;
+    if linked(&std::fs::symlink_metadata(dir)?)
+        || linked(&meta)
+        || !meta.is_file()
+        || meta.len() > MANIFEST_MAX_BYTES as u64
+        || path.canonicalize()?.parent() != Some(dir.canonicalize()?.as_path())
+    {
+        return Err(reject());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)?
+        .take(MANIFEST_MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MANIFEST_MAX_BYTES || linked(&std::fs::symlink_metadata(path)?) {
+        return Err(reject());
+    }
+    Ok(bytes)
+}
+
+fn fingerprint(manifest: &[u8], middleware: Option<&[u8]>, provider: Option<&[u8]>) -> String {
+    let mut hash = Sha256::new();
+    for bytes in [
+        manifest,
+        middleware.unwrap_or_default(),
+        provider.unwrap_or_default(),
+    ] {
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    }
+    format!("{:x}", hash.finalize())
+}
+
+pub(super) struct ProviderPackage {
+    pub script: Option<String>,
+    pub revision: String,
+    middleware: Option<Vec<u8>>,
+}
+
+fn trust_file(paths: &AppPaths, id: &str) -> PathBuf {
+    paths
+        .data_dir
+        .join("provider-trust")
+        .join(format!("{id}.sha256"))
+}
+
+// An unreadable marker is never equivalent to there being no pin. Check the
+// host directory as well: neither reading nor rotating a pin follows links.
+fn has_pin(pin: &Path) -> Result<bool, AppError> {
+    match std::fs::symlink_metadata(pin.parent().unwrap()) {
+        Ok(meta) if meta.is_dir() && !linked(&meta) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        _ => return Err(changed()),
+    }
+    match std::fs::symlink_metadata(pin) {
+        Ok(meta) if meta.is_file() && !linked(&meta) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        _ => Err(changed()),
     }
 }
 
-async fn read_pack(paths: &AppPaths, id: &str) -> Result<(PluginManifest, InstallInfo), AppError> {
-    let dir = pack_dir(paths, id)?;
-    if !dir.is_dir() {
-        return Err(filesystem(
-            "plugin.not_installed",
-            format!("插件 {id} 未安装。"),
+fn changed() -> AppError {
+    validation(
+        "plugin.provider_changed",
+        "插件内容已变化，请重新从本地文件夹安装并确认。".into(),
+    )
+}
+
+// Keep parsed and raw manifest bytes together: every consumer verifies exactly
+// the same declaration that it uses, including the synchronous middleware loader.
+struct InstalledPack {
+    dir: PathBuf,
+    bytes: Vec<u8>,
+    manifest: PluginManifest,
+    info: InstallInfo,
+}
+
+// The same rule must govern installation, confirmation and subsequent loads.
+fn needs_script_trust(manifest: &PluginManifest) -> bool {
+    manifest.schema_version == 2
+        && (manifest.contributes.provider_script.is_some()
+            || manifest.contributes.middleware.is_some())
+}
+
+impl InstalledPack {
+    fn read(paths: &AppPaths, id: &str) -> Result<Self, AppError> {
+        let dir = pack_dir(paths, id)?;
+        if !dir.is_dir() {
+            return Err(filesystem(
+                "plugin.not_installed",
+                format!("插件 {id} 未安装。"),
+            ));
+        }
+        let bytes = package_file(&dir, PLUGIN_FILE)?;
+        let manifest = plugin::parse_manifest(&bytes)?;
+        if manifest.id != id {
+            return Err(validation(
+                "plugin.id_mismatch",
+                "清单标识与安装目录不一致。".into(),
+            ));
+        }
+        let info = if dir.join(INSTALL_FILE).try_exists()? {
+            serde_json::from_slice(&package_file(&dir, INSTALL_FILE)?).map_err(|_| changed())?
+        } else {
+            // Legacy middleware folders need not contain host installation metadata.
+            InstallInfo::default()
+        };
+        Ok(Self {
+            dir,
+            bytes,
+            manifest,
+            info,
+        })
+    }
+
+    fn verify_provider(
+        &self,
+        paths: &AppPaths,
+        require_trust: bool,
+    ) -> Result<Option<ProviderPackage>, AppError> {
+        let pin = trust_file(paths, &self.manifest.id);
+        let pinned = has_pin(&pin)?;
+        // A package cannot opt out of verification by changing its manifest
+        // version, removing the script declaration, or replacing install.json.
+        if !needs_script_trust(&self.manifest) {
+            if pinned || self.info.fingerprint.is_some() || self.info.installation.is_some() {
+                return Err(changed());
+            }
+            return Ok(None);
+        }
+        if self.info.source != "local" {
+            return Err(changed());
+        }
+        let script = self
+            .manifest
+            .contributes
+            .provider_script
+            .as_ref()
+            .map(|_| package_file(&self.dir, "provider.js"))
+            .transpose()?;
+        let middleware = self
+            .manifest
+            .contributes
+            .middleware
+            .as_ref()
+            .map(|_| package_file(&self.dir, "middleware.js"))
+            .transpose()?;
+        let hash = fingerprint(&self.bytes, middleware.as_deref(), script.as_deref());
+        if self.info.fingerprint.as_ref() != Some(&hash) {
+            return Err(changed());
+        }
+        let installation = self.info.installation.as_deref().ok_or_else(changed)?;
+        let revision = format!("{installation}:{hash}");
+        if require_trust && !pinned {
+            return Err(changed());
+        }
+        if pinned {
+            let expected = package_file(
+                pin.parent().unwrap(),
+                pin.file_name().unwrap().to_str().unwrap(),
+            )?;
+            if expected != revision.as_bytes() {
+                return Err(changed());
+            }
+        }
+        Ok(Some(ProviderPackage {
+            revision,
+            middleware,
+            script: script
+                .map(String::from_utf8)
+                .transpose()
+                .map_err(|_| changed())?,
+        }))
+    }
+}
+
+pub(super) async fn trusted_package(
+    paths: &AppPaths,
+    id: &str,
+) -> Result<(PluginManifest, ProviderPackage), AppError> {
+    if !enabled_ids(&SettingsService::load(paths).await?).contains(id) {
+        return Err(validation(
+            "plugin.provider_disabled",
+            "供应商插件未启用。".into(),
         ));
     }
-    let bytes = tokio::fs::read(dir.join(PLUGIN_FILE))
-        .await
-        .map_err(|error| {
-            filesystem("plugin.read_failed", format!("读取插件 {id} 失败：{error}"))
-        })?;
-    let manifest = plugin::parse_manifest(&bytes)?;
-    Ok((manifest, read_install_info(&dir).await))
+    let pack = InstalledPack::read(paths, id)?;
+    let provider = pack.verify_provider(paths, true)?.ok_or_else(changed)?;
+    Ok((pack.manifest, provider))
+}
+
+// Called under the package publication lock. V2 runs only the exact bytes
+// covered by the confirmed fingerprint, even without a provider.js callback.
+pub(super) fn middleware_source(
+    paths: &AppPaths,
+    id: &str,
+) -> Option<(
+    crate::services::builtin_plugins::BuiltinPluginDescriptor,
+    super::plugin_middleware::MiddlewareScript,
+)> {
+    use super::plugin_middleware::MiddlewareScript;
+    let pack = InstalledPack::read(paths, id).ok()?;
+    let mut descriptor = pack.manifest.middleware_descriptor()?;
+    let script = match pack.verify_provider(paths, true).ok()? {
+        Some(provider) => {
+            // Runtime and validation see only the account's saved options.
+            // The catalog still has the original defaults for new instances.
+            descriptor.defaults = serde_json::json!({});
+            for field in &mut descriptor.config_fields {
+                field.default = serde_json::Value::Null;
+            }
+            MiddlewareScript::Provider(String::from_utf8(provider.middleware?).ok()?)
+        }
+        None => {
+            let bytes = package_file(&pack.dir, "middleware.js").ok()?;
+            MiddlewareScript::Legacy(String::from_utf8(bytes).ok()?)
+        }
+    };
+    Some((descriptor, script))
 }
 
 fn enabled_ids(settings: &AppSettings) -> BTreeSet<String> {
@@ -117,12 +340,26 @@ async fn install_bytes(
     bytes: &[u8],
     source: &str,
     middleware_js: Option<&[u8]>,
+    provider_js: Option<&[u8]>,
 ) -> Result<PluginSummary, AppError> {
     let manifest = plugin::parse_manifest(bytes)?;
-    if let Some(js) = middleware_js {
-        crate::services::plugin_middleware::PluginMiddleware::validate_package(&manifest, js)?;
+    let auto_enable = manifest.schema_version == 1;
+    if !auto_enable && source != "local" {
+        return Err(validation(
+            "plugin.provider_url_unsupported",
+            "V2 供应商插件请从本地文件夹安装。".into(),
+        ));
     }
-    let _effects = crate::services::plugin_actions::LIFECYCLE.write().await;
+    if let Some(js) = middleware_js {
+        use crate::services::plugin_middleware::PluginMiddleware;
+        if auto_enable {
+            PluginMiddleware::validate_package(&manifest, js)?;
+        } else {
+            // Validation evaluates the package. Never run V2 code before consent.
+            PluginMiddleware::script_text(js)?;
+        }
+    }
+    let mut lifecycle = crate::services::plugin_actions::LIFECYCLE.write().await;
     tokio::fs::create_dir_all(&paths.plugins_dir)
         .await
         .map_err(|e| filesystem("plugin.dir_create_failed", e.to_string()))?;
@@ -151,8 +388,17 @@ async fn install_bytes(
             .await
             .map_err(|e| filesystem("plugin.write_failed", e.to_string()))?;
     }
+    if let Some(js) = provider_js {
+        std::str::from_utf8(js).map_err(|_| {
+            validation("plugin.script_utf8", "provider.js 需要 UTF-8 编码。".into())
+        })?;
+        tokio::fs::write(staged.join("provider.js"), js).await?;
+    }
+    let bind_scripts = needs_script_trust(&manifest);
     let info = InstallInfo {
         source: source.into(),
+        fingerprint: bind_scripts.then(|| fingerprint(bytes, middleware_js, provider_js)),
+        installation: bind_scripts.then(|| uuid::Uuid::new_v4().to_string()),
     };
     tokio::fs::write(
         staged.join(INSTALL_FILE),
@@ -166,7 +412,12 @@ async fn install_bytes(
     let _settings = SETTINGS_LOCK.lock().await;
     let mut settings = SettingsService::load(paths).await?;
     let mut ids = enabled_ids(&settings);
-    ids.insert(manifest.id.clone());
+    if auto_enable {
+        ids.insert(manifest.id.clone());
+    } else {
+        // A replacement must not inherit trust from an older installation.
+        ids.remove(&manifest.id);
+    }
     settings.plugins_enabled_json = Some(
         serde_json::to_string(&ids.into_iter().collect::<Vec<_>>())
             .map_err(|e| validation("plugin.settings_serialize_failed", e.to_string()))?,
@@ -182,8 +433,11 @@ async fn install_bytes(
     .map_err(|e| filesystem("plugin.settings_stage", e.to_string()))?;
     std::io::Write::write_all(&mut staged_settings, &contents)
         .map_err(|e| filesystem("plugin.settings_stage", e.to_string()))?;
+    let pin = trust_file(paths, &manifest.id);
+    let previous_pin = staging.path().join("previous.sha256");
     let publish =
         crate::services::plugin_middleware::with_package_lock(|| -> Result<(), AppError> {
+            let pinned = has_pin(&pin)?;
             let had_previous = target.exists();
             if had_previous {
                 std::fs::rename(&target, &backup)
@@ -197,7 +451,24 @@ async fn install_bytes(
                 }
                 return Err(filesystem("plugin.replace_failed", error.to_string()));
             }
-            if let Err(error) = staged_settings.persist(&paths.settings_file) {
+            // Retire the old pin only through installation, never through
+            // manifest data. Keep it in the rollback set until publication.
+            let publish_settings = || -> Result<(), AppError> {
+                if pinned {
+                    std::fs::rename(&pin, &previous_pin)
+                        .map_err(|e| filesystem("plugin.replace_failed", e.to_string()))?;
+                }
+                staged_settings
+                    .persist(&paths.settings_file)
+                    .map_err(|e| filesystem("plugin.settings_publish", e.to_string()))?;
+                Ok(())
+            };
+            if let Err(error) = publish_settings() {
+                if previous_pin.exists() {
+                    std::fs::rename(&previous_pin, &pin).map_err(|restore| {
+                        filesystem("plugin.rollback_failed", format!("{error}; {restore}"))
+                    })?;
+                }
                 std::fs::rename(&target, &staged).map_err(|restore| {
                     filesystem("plugin.rollback_failed", format!("{error}; {restore}"))
                 })?;
@@ -206,13 +477,13 @@ async fn install_bytes(
                         filesystem("plugin.rollback_failed", format!("{error}; {restore}"))
                     })?;
                 }
-                return Err(filesystem("plugin.settings_publish", error.to_string()));
+                return Err(error);
             }
             Ok(())
         });
     if let Err(error) = publish {
         // Never let TempDir cleanup erase the only surviving previous version.
-        if backup.exists() {
+        if backup.exists() || previous_pin.exists() {
             let retained = staging.keep();
             crate::services::plugin_host::log(
                 &manifest.id,
@@ -223,14 +494,72 @@ async fn install_bytes(
         crate::services::plugin_middleware::mark_dirty();
         return Err(error);
     }
+    lifecycle.remove(&paths.plugins_dir.join(&manifest.id));
     crate::services::plugin_middleware::mark_dirty();
-    Ok(manifest.summary(true, source))
+    Ok(manifest.summary(auto_enable, source))
 }
 
 pub struct PluginService;
 
 impl PluginService {
+    pub async fn provider_catalog(
+        paths: &AppPaths,
+    ) -> Result<crate::models::account_provider::ProviderCatalog, AppError> {
+        let _guard = crate::services::plugin_actions::LIFECYCLE.read().await;
+        Self::catalog_under_lock(paths).await
+    }
+
+    // Save commands hold the lifecycle read guard through the database CAS.
+    pub(crate) async fn catalog_under_lock(
+        paths: &AppPaths,
+    ) -> Result<crate::models::account_provider::ProviderCatalog, AppError> {
+        let mut revisions = std::collections::BTreeMap::new();
+        let mut packs = Vec::new();
+        let mut warnings = Vec::new();
+        if paths.plugins_dir.is_dir() {
+            let enabled = if paths.settings_file.exists() {
+                enabled_ids(&SettingsService::load(paths).await?)
+            } else {
+                BTreeSet::new()
+            };
+            let mut entries = tokio::fs::read_dir(&paths.plugins_dir).await?;
+            while let Some(entry) = entries.next_entry().await? {
+                let id = entry.file_name().to_string_lossy().into_owned();
+                if !entry.file_type().await?.is_dir() || plugin::validate_pack_id(&id).is_err() {
+                    continue;
+                }
+                match InstalledPack::read(paths, &id) {
+                    Ok(pack) => {
+                        let mut available = pack.info.source == "local" && enabled.contains(&id);
+                        match pack.verify_provider(paths, available) {
+                            Ok(Some(provider)) => {
+                                revisions.insert(id.clone(), provider.revision);
+                            }
+                            Ok(None) => (),
+                            Err(_) => {
+                                available = false;
+                                warnings
+                                    .push(format!("{id}: 供应商脚本已变化或未确认，请重新安装。"));
+                            }
+                        }
+                        if pack.manifest.schema_version == 2 {
+                            packs.push((pack.manifest, available));
+                        }
+                    }
+                    Err(err) => warnings.push(format!("{id}: {err}")),
+                }
+            }
+        }
+        let mut catalog = crate::services::provider_registry::catalog(packs, warnings);
+        if !revisions.is_empty() {
+            let bytes = serde_json::to_vec(&(&catalog.revision, revisions))?;
+            catalog.revision = format!("{:x}", Sha256::digest(bytes));
+        }
+        Ok(catalog)
+    }
+
     pub async fn list(paths: &AppPaths) -> Result<Vec<PluginSummary>, AppError> {
+        let _guard = crate::services::plugin_actions::LIFECYCLE.read().await;
         let settings = SettingsService::load(paths).await?;
         let enabled = enabled_ids(&settings);
         tokio::fs::create_dir_all(&paths.plugins_dir)
@@ -251,23 +580,33 @@ impl PluginService {
             let id = entry.file_name().to_string_lossy().to_string();
             // A malformed or unsupported pack is skipped, never fatal: one bad
             // directory cannot make the whole settings page unusable.
-            let (manifest, install_info) = match read_pack(paths, &id).await {
-                Ok(pack) => pack,
-                Err(_) => continue,
+            let Ok(pack) = InstalledPack::read(paths, &id) else {
+                continue;
             };
-            summaries.push(manifest.summary(enabled.contains(&id), &install_info.source));
+            let active = enabled.contains(&id);
+            let valid = pack.verify_provider(paths, active).is_ok();
+            let mut summary = pack.manifest.summary(active && valid, &pack.info.source);
+            if !valid {
+                summary
+                    .warnings
+                    .push("供应商脚本已变化，请重新安装并确认。".into());
+            }
+            summaries.push(summary);
         }
         summaries.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(summaries)
     }
 
     pub async fn get_detail(paths: &AppPaths, id: &str) -> Result<PluginDetail, AppError> {
-        let (manifest, install_info) = read_pack(paths, id).await?;
+        let _guard = crate::services::plugin_actions::LIFECYCLE.read().await;
+        let pack = InstalledPack::read(paths, id)?;
         let settings = SettingsService::load(paths).await?;
+        let enabled =
+            enabled_ids(&settings).contains(id) && pack.verify_provider(paths, true).is_ok();
         Ok(PluginDetail {
-            manifest,
-            enabled: enabled_ids(&settings).contains(id),
-            source: install_info.source,
+            manifest: pack.manifest,
+            enabled,
+            source: pack.info.source,
             path: pack_dir(paths, id)?.display().to_string(),
         })
     }
@@ -289,28 +628,28 @@ impl PluginService {
                     format!("找不到插件目录：{error}"),
                 )
             })?;
-        let manifest_path = canonical.join(PLUGIN_FILE);
-        let bytes = tokio::fs::read(&manifest_path).await.map_err(|error| {
-            filesystem(
-                "plugin.manifest_not_found",
-                format!("目录中找不到 {PLUGIN_FILE}：{error}"),
-            )
-        })?;
+        let bytes = package_file(&canonical, PLUGIN_FILE)?;
         let manifest = plugin::parse_manifest(&bytes)?;
-        let middleware_js = match &manifest.contributes.middleware {
-            Some(contribution) => Some(
-                tokio::fs::read(canonical.join(&contribution.file))
-                    .await
-                    .map_err(|error| {
-                        filesystem(
-                            "plugin.script_not_found",
-                            format!("找不到中间件脚本：{error}"),
-                        )
-                    })?,
-            ),
-            None => None,
-        };
-        install_bytes(paths, &bytes, "local", middleware_js.as_deref()).await
+        let middleware_js = manifest
+            .contributes
+            .middleware
+            .as_ref()
+            .map(|_| package_file(&canonical, "middleware.js"))
+            .transpose()?;
+        let provider_js = manifest
+            .contributes
+            .provider_script
+            .as_ref()
+            .map(|_| package_file(&canonical, "provider.js"))
+            .transpose()?;
+        install_bytes(
+            paths,
+            &bytes,
+            "local",
+            middleware_js.as_deref(),
+            provider_js.as_deref(),
+        )
+        .await
     }
 
     /// Install a JSON manifest from a URL. An optional SHA-256 digest is
@@ -386,13 +725,13 @@ impl PluginService {
                 "含中间件脚本的插件请用本地文件夹安装。".into(),
             ));
         }
-        let mut summary = install_bytes(paths, &bytes, "url", None).await?;
+        let mut summary = install_bytes(paths, &bytes, "url", None, None).await?;
         summary.warnings.extend(warnings);
         Ok(summary)
     }
 
     pub async fn uninstall(paths: &AppPaths, id: &str) -> Result<(), AppError> {
-        let _effects = crate::services::plugin_actions::LIFECYCLE.write().await;
+        let mut lifecycle = crate::services::plugin_actions::LIFECYCLE.write().await;
         let dir = pack_dir(paths, id)?;
         if !dir.is_dir() {
             return Err(filesystem(
@@ -403,18 +742,52 @@ impl PluginService {
         tokio::fs::remove_dir_all(&dir)
             .await
             .map_err(|error| filesystem("plugin.uninstall_failed", error.to_string()))?;
+        lifecycle.remove(&dir);
         let result = mutate_enabled(paths, |ids| {
             ids.remove(id);
         })
         .await;
         crate::services::plugin_middleware::mark_dirty();
-        result
+        result?;
+        let pin = trust_file(paths, id);
+        if has_pin(&pin)? {
+            std::fs::remove_file(pin)?;
+        }
+        Ok(())
     }
 
     pub async fn set_enabled(paths: &AppPaths, id: &str, enabled: bool) -> Result<(), AppError> {
-        let _effects = crate::services::plugin_actions::LIFECYCLE.write().await;
+        let mut lifecycle = crate::services::plugin_actions::LIFECYCLE.write().await;
         // Validate the id and confirm the pack exists before touching settings.
-        let _ = read_pack(paths, id).await?;
+        let pack = InstalledPack::read(paths, id)?;
+        if enabled {
+            if pack.manifest.schema_version == 2 && pack.info.source != "local" {
+                return Err(validation(
+                    "plugin.provider_url_unsupported",
+                    "V2 插件只支持本地安装。".into(),
+                ));
+            }
+            if let Some(package) = pack.verify_provider(paths, false)? {
+                if let Some(script) = &package.script {
+                    super::provider_runtime::ProviderRuntime::validate(script)?;
+                }
+                if let Some(js) = &package.middleware {
+                    super::plugin_middleware::PluginMiddleware::validate_package(
+                        &pack.manifest,
+                        js,
+                    )?;
+                }
+                let pin = trust_file(paths, id);
+                let parent = pin.parent().unwrap();
+                std::fs::create_dir_all(parent)?;
+                if linked(&std::fs::symlink_metadata(parent)?) {
+                    return Err(changed());
+                }
+                let mut pending = tempfile::NamedTempFile::new_in(parent)?;
+                std::io::Write::write_all(&mut pending, package.revision.as_bytes())?;
+                pending.persist(&pin).map_err(|e| e.error)?;
+            }
+        }
         mutate_enabled(paths, |ids| {
             if enabled {
                 ids.insert(id.to_string());
@@ -423,6 +796,9 @@ impl PluginService {
             }
         })
         .await?;
+        if !enabled {
+            lifecycle.insert(pack.dir, uuid::Uuid::new_v4());
+        }
         crate::services::plugin_middleware::mark_dirty();
         Ok(())
     }
@@ -430,12 +806,15 @@ impl PluginService {
     /// Presets from enabled packs only. Disabled or unreadable packs contribute
     /// nothing, so disabling a pack takes effect on the very next query.
     pub async fn list_enabled_presets(paths: &AppPaths) -> Result<Vec<PluginPreset>, AppError> {
+        let _guard = crate::services::plugin_actions::LIFECYCLE.read().await;
         let settings = SettingsService::load(paths).await?;
         let enabled = enabled_ids(&settings);
         let mut presets = Vec::new();
         for id in enabled {
-            if let Ok((manifest, _)) = read_pack(paths, &id).await {
-                presets.extend(manifest.namespaced_presets());
+            if let Ok(pack) = InstalledPack::read(paths, &id) {
+                if pack.verify_provider(paths, true).is_ok() {
+                    presets.extend(pack.manifest.namespaced_presets());
+                }
             }
         }
         presets.sort_by(|a, b| a.id.cmp(&b.id));
@@ -485,6 +864,126 @@ mod tests {
             .await
             .unwrap();
         (dir, paths)
+    }
+
+    #[tokio::test]
+    async fn provider_registry_v1_v2_and_reserved_ids() {
+        use serde_json::{json, Value};
+        let _guard = crate::services::plugin_middleware::test_lock();
+        let (_dir, paths) = pack_fixture("legacy").await;
+        let folder = paths.data_dir.join("source");
+        let source = folder.to_str().unwrap();
+        let file = folder.join(PLUGIN_FILE);
+        let mut v1: Value = serde_json::from_str(&manifest_json("legacy")).unwrap();
+        v1["contributes"]["middleware"] = json!({"file":"middleware.js"});
+        tokio::fs::write(
+            folder.join("middleware.js"),
+            "function onRequest(body){return body;}",
+        )
+        .await
+        .unwrap();
+        tokio::fs::write(&file, v1.to_string()).await.unwrap();
+        assert!(
+            PluginService::install_folder(&paths, source)
+                .await
+                .unwrap()
+                .enabled
+        );
+        assert_eq!(
+            PluginService::list_enabled_presets(&paths).await.unwrap()[0].provider,
+            "Test"
+        );
+
+        let mut v2 = v1.clone();
+        v2["id"] = json!("demo-relay");
+        v2["schema_version"] = json!(2);
+        v2["contributes"]["providers"] = json!([
+            {"id":"main","label":"Main","template_version":1,"presets":["primary"],
+             "hosts":[{"hostname":"relay.example.test"}],
+             "features":[{"id":"wallet","kind":"balance","drivers":["new_api","sub2api"],"recommended":"new_api"}]},
+            {"id":"second","label":"Second","template_version":1}
+        ]);
+        tokio::fs::write(&file, v2.to_string()).await.unwrap();
+        assert!(
+            !PluginService::install_folder(&paths, source)
+                .await
+                .unwrap()
+                .enabled
+        );
+        let pending = PluginService::provider_catalog(&paths).await.unwrap();
+        assert_eq!(pending.providers.iter().filter(|p| !p.available).count(), 2);
+        assert_eq!(
+            PluginService::list_enabled_presets(&paths)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        PluginService::set_enabled(&paths, "demo-relay", true)
+            .await
+            .unwrap();
+        let trusted = PluginService::provider_catalog(&paths).await.unwrap();
+        assert_ne!(pending.revision, trusted.revision);
+        let api_ids: Vec<_> = trusted
+            .providers
+            .iter()
+            .filter(|p| p.available && p.kind == "api")
+            .map(|p| p.id.as_str())
+            .collect();
+        assert_eq!(
+            api_ids.iter().filter(|&&s| s == "demo-relay:main").count(),
+            1
+        );
+        assert!(api_ids.contains(&"demo-relay:second"));
+        assert!(api_ids.contains(&"custom"));
+        assert!(!api_ids.contains(&"openai") && !api_ids.contains(&"Test"));
+        for (pointer, bad) in [
+            ("/schema_version", json!(1)),
+            ("/schema_version", json!(3)),
+            ("/contributes/providers/1/id", json!("main")),
+            ("/contributes/providers/1/id", json!("a:main")),
+            ("/contributes/providers/1/id", json!("openai")),
+            ("/contributes/providers/1/id", json!("custom")),
+            ("/contributes/providers/0/presets/0", json!("missing")),
+            (
+                "/contributes/providers/0/features/0/recommended",
+                json!("other"),
+            ),
+            (
+                "/contributes/providers/0/hosts/0/hostname",
+                json!("bad.test/path"),
+            ),
+        ] {
+            let mut invalid = v2.clone();
+            *invalid.pointer_mut(pointer).unwrap() = bad;
+            tokio::fs::write(&file, invalid.to_string()).await.unwrap();
+            assert!(
+                PluginService::install_folder(&paths, source).await.is_err(),
+                "{invalid}"
+            );
+        }
+        v2["contributes"]
+            .as_object_mut()
+            .unwrap()
+            .remove("middleware");
+        let (url, server) = serve_manifest(v2.to_string().into_bytes()).await;
+        let result = PluginService::install_url(&paths, &url, "").await;
+        server.abort();
+        assert!(result.is_err());
+        assert_eq!(
+            PluginService::provider_catalog(&paths)
+                .await
+                .unwrap()
+                .revision,
+            trusted.revision
+        );
+        tokio::fs::write(&file, v2.to_string()).await.unwrap();
+        assert!(
+            !PluginService::install_folder(&paths, source)
+                .await
+                .unwrap()
+                .enabled
+        );
     }
 
     #[tokio::test]

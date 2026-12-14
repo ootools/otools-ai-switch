@@ -6,9 +6,11 @@ AI Switch 的独立 OTools 插件版本，默认以 Panel 打开。窗口尺寸�
 
 ## 功能范围
 
+AI Switch 内部扩展支持 [V1 中间件](docs/plugins/README.md) 和 [V2 供应商插件](docs/plugins/provider-api.md)。在「插件」中从本地目录安装，按账号选择功能；不是直接运行 Magpie 或 Node 插件。
+
 保留账号池、凭据导入导出、模型映射与路由、客户端接入及配置快照、用量统计、生图、MCP、Skills 和会话浏览。模型接口保留原项目的文本、图片、音频和视频协议能力。
 
-本版不包含终端 Vibe、独立 Tauri 应用壳、自建管理网页服务、Tailscale、ai-switch 插件机制及 SaaS 运营站点。生图作为普通内置功能提供。关闭管理 Panel 不等于停止 AI 服务；需要停止时使用界面的服务开关，插件卸载/更新时由宿主触发 native 停机。
+本版不包含终端 Vibe、独立 Tauri 应用壳、自建管理网页服务、Tailscale 及 SaaS 运营站点。生图作为普通内置功能提供。关闭管理 Panel 不等于停止 AI 服务；需要停止时使用界面的服务开关，插件卸载/更新时由宿主触发 native 停机。
 
 桌面 OTools 启动时通过插件 `autostart.tasks` 调用 `start_route_proxy`，不需要打开 AI Switch Panel 就会启动 AI 服务。首次安装后的即时启动可点页面开关，重启宿主后由后台任务启动；主动停止只影响本次运行，下一次宿主启动仍会执行后台任务。端口占用会报告错误，重复启动不会创建额外监听器。纯 CLI 模式目前没有宿主的自动任务执行器，不能将桌面后台启动验证视为 CLI 已自动启动。
 
@@ -59,6 +61,8 @@ python -I scripts/test_nano_banana.py
 node scripts/pack-plugin.mjs
 node scripts/verify-plugin.mjs
 ```
+
+`pnpm test:run` 包含供应商插件的跨端测试，会通过 `cargo run --quiet --locked --manifest-path native/Cargo.toml --example provider_journey` 启动隔离的 Rust 测试宿主。首次运行需要编译；测试使用临时 SQLite 和本地示例，不需要真实账号或已安装的插件库。单独运行见[逐账号供应商验收与回退](docs/validation/2026-12-13-provider-registry-per-account.md)。
 
 Native 默认构建 release 库并复制到 `lib/Windows.dll`、`lib/macOS.dylib` 或 `lib/Linux.so`。交叉编译可传 `--target <Rust target>`，需要自行安装对应工具链。烟测默认加载 Windows 库；其他平台通过 `--library lib/Linux.so` 等指定。
 

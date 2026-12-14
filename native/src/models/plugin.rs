@@ -31,11 +31,33 @@ pub struct PluginManifest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct ProviderScript {
+    pub file: String,
+    pub api_version: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct PluginContributes {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_script: Option<ProviderScript>,
+    #[serde(default)]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "declared_providers"
+    )]
+    pub providers: Option<Vec<crate::models::account_provider::ProviderDeclaration>>,
     #[serde(default)]
     pub provider_presets: Vec<ProviderPreset>,
     #[serde(default)]
     pub middleware: Option<PluginMiddlewareContribution>,
+}
+
+// Missing is distinct from `null` or an empty array on a V1 manifest.
+fn declared_providers<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<crate::models::account_provider::ProviderDeclaration>>, D::Error> {
+    Vec::deserialize(deserializer).map(Some)
 }
 
 /// A gateway middleware script. Only `middleware.js` is accepted: the runtime
@@ -69,6 +91,7 @@ pub struct PluginMapping {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct PluginSummary {
+    pub schema_version: u32,
     pub id: String,
     pub version: String,
     pub name: String,
@@ -143,10 +166,13 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<PluginManifest, AppError> {
 
 impl PluginManifest {
     pub fn validate(&self) -> Result<(), AppError> {
-        if self.schema_version != 1 {
+        if !matches!(self.schema_version, 1 | 2) {
             return Err(invalid(
                 "plugin.schema_version_unsupported",
-                format!("不支持的插件清单版本 {}，仅支持 1。", self.schema_version),
+                format!(
+                    "不支持的插件清单版本 {}，仅支持 1 和 2。",
+                    self.schema_version
+                ),
             ));
         }
         validate_pack_id(&self.id)?;
@@ -248,7 +274,7 @@ impl PluginManifest {
                 }
             }
         }
-        Ok(())
+        crate::models::account_provider::validate_declarations(self)
     }
 
     pub fn middleware_descriptor(
@@ -266,6 +292,7 @@ impl PluginManifest {
 
     pub fn summary(&self, enabled: bool, source: &str) -> PluginSummary {
         PluginSummary {
+            schema_version: self.schema_version,
             id: self.id.clone(),
             version: self.version.clone(),
             name: self.name.clone(),

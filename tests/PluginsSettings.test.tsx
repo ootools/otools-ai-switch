@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  accountProviderCatalog,
   pluginPackGetDetail,
   pluginPackInstallFolder,
   pluginPackInstallUrl,
@@ -18,6 +19,7 @@ import type { PluginDetail, PluginSummary } from "../src/lib/api/types";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("../src/lib/api/client", () => ({
+  accountProviderCatalog: vi.fn(),
   pluginPackList: vi.fn(),
   pluginPackGetDetail: vi.fn(),
   pluginPackInstallFolder: vi.fn(),
@@ -82,6 +84,7 @@ function renderPanel() {
 describe("PluginsSettings", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(accountProviderCatalog).mockResolvedValue({ revision: "1", providers: [], warnings: [], stored_ids: [] });
     vi.mocked(pluginPackList).mockResolvedValue([pack]);
     vi.mocked(pluginPackGetDetail).mockResolvedValue(detail);
     vi.mocked(pluginPackInstallFolder).mockResolvedValue(pack);
@@ -98,6 +101,57 @@ describe("PluginsSettings", () => {
     expect(screen.getByText("v1.0.0")).toBeInTheDocument();
     expect(screen.getByText(/1 个预设/)).toBeInTheDocument();
     expect(await screen.findByText("https://example.com/v1")).toBeInTheDocument();
+  });
+
+  it("renders V2 script requests without treating them as pipeline targets", async () => {
+    vi.mocked(pluginPackList).mockResolvedValue([{ ...pack, schema_version: 2, enabled: false }]);
+    vi.mocked(accountProviderCatalog).mockResolvedValue({
+      revision: "3", warnings: [], stored_ids: [], providers: [{
+        id: "example-relay:main", label: "Demo relay", pack_id: pack.id, kind: "api", available: false,
+        template_version: 1, hosts: [], presets: [], features: [{
+          id: "discover", kind: "models", enabled_by_default: false, handler: "list",
+          requests: [{ id: "list", method: "GET", origin: "https://relay.example.test", path: "/models",
+            auth: "api_key", params: {}, response_fields: ["data[].id"] }],
+        }],
+      }],
+    });
+    renderPanel();
+    expect(await screen.findByText(/GET https:\/\/relay\.example\.test\/models.*api_key/)).toBeInTheDocument();
+    expect(pluginPackSetEnabled).not.toHaveBeenCalled();
+  });
+
+  it("shows V2 declarations before asking to trust a package", async () => {
+    vi.mocked(pluginPackList).mockResolvedValue([{ ...pack, schema_version: 2, enabled: false }]);
+    vi.mocked(accountProviderCatalog).mockResolvedValue({
+      revision: "2", warnings: [], stored_ids: [], providers: [{
+        id: "example-relay:main", label: "Demo relay", pack_id: pack.id, kind: "api", available: false,
+        template_version: 1, hosts: [{ hostname: "relay.example.test", include_subdomains: false }],
+        features: [{ id: "wallet", kind: "balance", enabled_by_default: false, drivers: ["sub2api"] }], presets: [],
+      }],
+    });
+    renderPanel();
+    expect(await screen.findByText(/relay.example.test/)).toBeInTheDocument();
+    expect(screen.getByText(/sub2api/)).toBeInTheDocument();
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    const toggle = screen.getByRole("checkbox", { name: /Example Relay/ });
+    await userEvent.click(toggle);
+    expect(window.confirm).toHaveBeenCalledOnce();
+    expect(pluginPackSetEnabled).not.toHaveBeenCalled();
+    await userEvent.click(toggle);
+    await waitFor(() => expect(pluginPackSetEnabled).toHaveBeenCalledWith(pack.id, true));
+    await waitFor(() => expect(accountProviderCatalog).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows changed package identity and account permission impact before enabling", async () => {
+    vi.mocked(open).mockResolvedValue("/tmp/pack");
+    const upgrade = { ...pack, source: "local", version: "2.0.0", schema_version: 2, enabled: false } as PluginSummary;
+    vi.mocked(pluginPackInstallFolder).mockResolvedValue(upgrade);
+    renderPanel();
+    await screen.findByText("v1.0.0");
+    await userEvent.click(screen.getByRole("button", { name: "从文件夹安装" }));
+    expect(await screen.findByText(/1.0.0.*→.*2.0.0/)).toBeVisible();
+    expect(screen.getByText(/重新核对.*授权/)).toBeVisible();
+    expect(pluginPackSetEnabled).not.toHaveBeenCalled();
   });
 
   it("shows an empty state when nothing is installed", async () => {

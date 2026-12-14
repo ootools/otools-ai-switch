@@ -1,6 +1,8 @@
-# AI Switch 中间件插件开发指南
+# AI Switch 插件开发指南
 
-本指南面向编写本地 `middleware.js` 插件的开发者。插件包用 `plugin.json` 声明钩子、阶段和能力；宿主会校验清单、编译脚本，并把符合条件的插件放入账号处理链。
+要让用户输入地址后识别供应商、选择余额驱动或查询模型，先看 [Provider 指南](provider-api.md)。可以从纯声明的 [中转站](../../examples/providers/relay-demo/)、[百炼](../../examples/providers/aliyun-model-studio/) 或带回调的 [DeepSeek](../../examples/providers/deepseek/) 开始。需要在同一个包里同时提供请求兼容、余额和模型查询时，参考[星驰 API](../../examples/providers/xingchi/)。
+
+要在网关处理请求、响应或失败恢复，使用下面的 `middleware.js` 指南与示例。两者共享 `plugin.json`，但脚本入口和权限不同。
 
 > **信任边界：** 本地中间件是可执行代码，不是纯配置。宿主能力限制可提交的宿主动作，但不会让钩子输入自动脱敏。特别是 `onRequestHeaders` 的 `after_auth` 阶段会看到当前请求头快照，其中可能包含 Authorization 等认证值。只安装你审阅并信任的插件；不要把密钥写入日志、输出到远端或提交到版本库。
 
@@ -9,11 +11,12 @@
 1. [快速开始：安装并验证第一个插件](quickstart.md)
 2. [包清单与描述符格式](package-format.md)
 3. [生命周期、钩子和阶段](hooks-and-stages.md)
-4. [宿主 API 与能力表](host-api.md)
-5. [中间件 API v1、组合顺序和诊断](middleware-api.md)
-6. [排错与安全检查](troubleshooting.md)
+4. [Provider API v1：供应商声明与专属查询](provider-api.md)
+5. [宿主 API 与能力表](host-api.md)
+6. [中间件 API v1、组合顺序和诊断](middleware-api.md)
+7. [排错与安全检查](troubleshooting.md)
 
-## 可下载源码示例
+## 中间件源码示例
 
 克隆仓库或下载仓库源码 ZIP 后，进入下列目录，并通过应用的「本地文件夹安装」导入：
 

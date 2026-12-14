@@ -81,14 +81,17 @@ import { RouteCredentialExportDialog } from "../components/accounts/RouteCredent
 import { CopyRouteCredentialDialog } from "../components/accounts/CopyRouteCredentialDialog";
 import { RequestCompressionOption } from "../components/accounts/RequestCompressionOption";
 import { requestCompressionModeFromConfig, writeRequestCompressionMode, type RequestCompressionMode } from "../lib/requestCompression";
-import { PipelineFlowEditor } from "../components/PipelineFlowEditor";
-import type { PipelineConfig } from "../lib/api/types";
+import { describeFeatures, editFeature, featureRecipes } from "../lib/providerFeatures";
+import { ProviderTasks } from "../components/accounts/ProviderTasks";
+import { ProviderFeatures } from "../components/accounts/ProviderFeatures";
+import type { PipelineConfig, RegisteredProvider } from "../lib/api/types";
 import type { BuiltinPluginDescriptor } from "../lib/api/types";
 import { createDefaultPipeline, failurePolicyFromPipeline, resolvePipeline, writePipelineToConfig } from "../lib/pipeline";
 import { ResponsesPlaintextReasoningOption } from "../components/accounts/ResponsesPlaintextReasoningOption";
 import { ResponsesCrossResourceStripOption } from "../components/accounts/ResponsesCrossResourceStripOption";
 import { plaintextReasoningModeFromConfig, writePlaintextReasoningMode, type ResponsesPlaintextReasoningMode } from "../lib/responsesPlaintextReasoning";
 import { crossResourceStripModeFromConfig, writeCrossResourceStripMode, type ResponsesCrossResourceStripMode } from "../lib/responsesCrossResourceStrip";
+import { useAccountDialogFocus } from "../components/accounts/accountDialogFocus";
 import { QuickEditDialog } from "../components/accounts/QuickEditDialog";
 import { neighborsForDrop } from "../lib/accountReorder";
 import {
@@ -170,6 +173,7 @@ import {
   getClientDirectModes,
   getClientDirectTargets,
   enableClientDirectMode,
+  accountProviderCatalog,
   pluginPackListPresets,
   builtinPluginList,
   pluginPackList,
@@ -179,6 +183,7 @@ import type {
   AnthropicApiKeyField,
   ConfigWriteClientStatus,
   ConfigWriteOutcome,
+  UpdateRouteCredentialInput,
   CopyRouteCredentialInput,
   ExternalClientImportOutcome,
   ExternalImportClient,
@@ -187,7 +192,6 @@ import type {
   ModelMapping,
   PlatformId,
   QuotaRefreshOutcome,
-  RelayBalanceProvider,
   RelayBalanceSnapshot,
   RouteCredential,
   RouteCredentialActivityEvent,
@@ -248,10 +252,16 @@ import { fetchRouteProxyModels } from "../lib/routeProxyModels";
 import { AUDIO_CAPABILITY, AUDIO_DIALECTS } from "../lib/audioPlatforms";
 import { IMAGE_ACCOUNT_PRESETS, IMAGE_CAPABILITY, IMAGE_DIALECTS, imageDialectLabel, imageUpstreamEndpoint } from "../lib/imagePlatforms";
 import { EndpointRow } from "../components/accounts/EndpointRow";
+import { accountProvider, accountProviderLabel as builtinProviderLabel } from "../lib/accountProviders";
+import { providerChoices, sourceFilters } from "../lib/providerDraft";
+import { ProviderBatchReview } from "../components/accounts/ProviderBatchReview";
+import { BalanceDriverField } from "../components/accounts/BalanceDriverField";
 import {
-  accountProvider, accountProviderLabel, accountSourceFilters, apiAccountProviders,
-  type ApiAccountProvider,
-} from "../lib/accountProviders";
+  balanceFeature, balanceScope, canRefreshBalance, isBuiltinDriver, emptyRelayBalanceForm, emptyRelayBalancePanelAccount,
+  relayBalanceFormFromConfig, relayBalanceFormError, relayBalancePanelAccountFromSecret,
+  relayBalanceSnapshotFromConfig, writeRelayBalanceToConfig, type RelayBalanceFormState, type RelayBalancePanelAccount,
+} from "../lib/relayBalanceForm";
+import { ProviderPicker, useProviderPicker } from "../components/accounts/ProviderPicker";
 import { VIDEO_CAPABILITY, VIDEO_DIALECTS } from "../lib/videoPlatforms";
 import { openExternal } from "../lib/openExternal";
 import {
@@ -1609,188 +1619,6 @@ function turnReminderTextFromConfig(config: Record<string, unknown>): string {
   return typeof value === "string" ? value : "";
 }
 
-/// Form shape for `config_json.relay_balance`. "none" is a UI-only value: an
-/// account with querying off carries no `relay_balance` key at all.
-type RelayBalanceFormState = {
-  provider: RelayBalanceProvider | "none";
-  endpoint: string;
-  remainingPath: string;
-  usedPath: string;
-  limitPath: string;
-  planPath: string;
-  unit: string;
-  divisor: string;
-};
-
-const relayBalanceProviderOptions: Array<{
-  value: RelayBalanceFormState["provider"];
-  label: string;
-  hint: string;
-}> = [
-  { value: "none", label: "关闭", hint: "不查询余额" },
-  {
-    value: "new_api",
-    label: "new-api",
-    hint: "用账号自己的 API Key 查 /api/usage/token/，无需额外填写；选错了会自动改按 sub2api 再试一次",
-  },
-  {
-    value: "sub2api",
-    label: "sub2api",
-    hint: "用账号自己的 API Key 查 /v1/usage，无需额外填写；选错了会自动改按 new-api 再试一次",
-  },
-  {
-    value: "ai-switch-saas",
-    label: "AI Switch SaaS",
-    hint: "用 SaaS 个人设置里的账户安全密钥查 /v1/usage；不会使用模型 API Key",
-  },
-  { value: "custom", label: "自定义", hint: "自己填请求 URL 与取值路径" },
-];
-
-const emptyRelayBalanceForm: RelayBalanceFormState = {
-  provider: "none",
-  endpoint: "",
-  remainingPath: "",
-  usedPath: "",
-  limitPath: "",
-  planPath: "",
-  unit: "",
-  divisor: "",
-};
-
-/// The relay panel account's own credentials, used to read a balance that an
-/// uncapped new-api key cannot report. Both live in `secret_payload_json` rather
-/// than the `relay_balance` config block, so they are tracked apart from the form
-/// above.
-type RelayBalancePanelAccount = {
-  accessToken: string;
-  userId: string;
-};
-
-const emptyRelayBalancePanelAccount: RelayBalancePanelAccount = {
-  accessToken: "",
-  userId: "",
-};
-
-function relayBalancePanelAccountFromSecret(
-  secret: Record<string, unknown>,
-): RelayBalancePanelAccount {
-  return {
-    accessToken: stringFromRecord(secret, "relay_balance_access_token"),
-    userId: stringFromRecord(secret, "relay_balance_access_token_user_id"),
-  };
-}
-
-function relayBalanceFormFromConfig(config: Record<string, unknown>): RelayBalanceFormState {
-  const raw = config.relay_balance;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return emptyRelayBalanceForm;
-  }
-  const block = raw as Record<string, unknown>;
-  const provider = stringFromRecord(block, "provider");
-  if (
-    provider !== "new_api" &&
-    provider !== "sub2api" &&
-    provider !== "ai-switch-saas" &&
-    provider !== "custom"
-  ) {
-    return emptyRelayBalanceForm;
-  }
-  const divisor = block.divisor;
-  return {
-    provider,
-    endpoint: stringFromRecord(block, "endpoint"),
-    remainingPath: stringFromRecord(block, "remaining_path"),
-    usedPath: stringFromRecord(block, "used_path"),
-    limitPath: stringFromRecord(block, "limit_path"),
-    planPath: stringFromRecord(block, "plan_path"),
-    unit: stringFromRecord(block, "unit"),
-    divisor: typeof divisor === "number" && Number.isFinite(divisor) ? String(divisor) : "",
-  };
-}
-
-function writeRelayBalanceToConfig(
-  config: Record<string, unknown>,
-  form: RelayBalanceFormState,
-  snapshot: RelayBalanceSnapshot | null,
-): Record<string, unknown> {
-  const next = { ...config };
-  if (form.provider === "none") {
-    // Turning querying off also drops the stale reading, so the badge disappears
-    // with the setting instead of freezing at its last value.
-    delete next.relay_balance;
-    delete next.relay_balance_snapshot;
-    return next;
-  }
-  const block: Record<string, unknown> = { provider: form.provider };
-  if (form.provider === "custom") {
-    block.endpoint = form.endpoint.trim();
-    block.remaining_path = form.remainingPath.trim();
-    for (const [key, value] of [
-      ["used_path", form.usedPath],
-      ["limit_path", form.limitPath],
-      ["plan_path", form.planPath],
-      ["unit", form.unit],
-    ] as const) {
-      const trimmed = value.trim();
-      if (trimmed) {
-        block[key] = trimmed;
-      }
-    }
-    const divisor = Number(form.divisor.trim());
-    if (form.divisor.trim() && Number.isFinite(divisor) && divisor > 0) {
-      block.divisor = divisor;
-    }
-  }
-  next.relay_balance = block;
-  // The drawer's reading can be newer than the config text the form was
-  // hydrated from: a query started from inside the drawer stores the snapshot
-  // server-side without touching that text, so saving it verbatim would erase
-  // the number the user just fetched.
-  if (snapshot) {
-    next.relay_balance_snapshot = snapshot;
-  }
-  return next;
-}
-
-/// Client-side mirror of `RelayBalanceConfig::validate`, so a bad custom setup
-/// is caught before the round trip and can point at the offending tab.
-function relayBalanceFormError(form: RelayBalanceFormState): string | null {
-  if (form.provider !== "custom") {
-    return null;
-  }
-  const endpoint = form.endpoint.trim();
-  if (!endpoint) {
-    return "自定义余额查询需要填写请求 URL";
-  }
-  if (!endpoint.startsWith("http://") && !endpoint.startsWith("https://")) {
-    return "自定义余额查询的请求 URL 必须以 http:// 或 https:// 开头";
-  }
-  if (!form.remainingPath.trim()) {
-    return "自定义余额查询需要填写剩余额度的取值路径";
-  }
-  for (const path of [form.remainingPath, form.usedPath, form.limitPath, form.planPath]) {
-    const trimmed = path.trim();
-    if (trimmed && trimmed.split(".").some((segment) => !segment.trim())) {
-      return `取值路径 ${trimmed} 不合法：用点号分隔字段名，例如 data.total_available`;
-    }
-  }
-  const divisor = form.divisor.trim();
-  if (divisor && !(Number(divisor) > 0)) {
-    return "额度换算除数必须是大于 0 的数字";
-  }
-  return null;
-}
-
-function relayBalanceSnapshotFromConfig(
-  config: Record<string, unknown>,
-): RelayBalanceSnapshot | null {
-  const raw = config.relay_balance_snapshot;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return null;
-  }
-  return raw as RelayBalanceSnapshot;
-}
-
 /// Whether the drawer's balance settings still differ from what the server stores.
 ///
 /// 立即查询 asks the backend to query the account as saved, so a panel access token
@@ -1801,8 +1629,9 @@ function relayBalanceSettingsDirty(
   credential: RouteCredential,
   form: RelayBalanceFormState,
   panelAccount: RelayBalancePanelAccount,
+  owner?: RegisteredProvider,
 ): boolean {
-  const stored = relayBalanceFormFromConfig(parseJsonObject(credential.config_json));
+  const stored = relayBalanceFormFromConfig(parseJsonObject(credential.config_json), owner);
   const storedAccount = relayBalancePanelAccountFromSecret(
     parseJsonObject(credential.secret_payload_json),
   );
@@ -3271,203 +3100,6 @@ function UserAgentFields({
   );
 }
 
-function RelayBalanceFields({
-  allowCustom = true,
-  fieldClass,
-  idPrefix,
-  labelClass,
-  onChange,
-  onPanelAccountChange,
-  panelAccount,
-  value,
-}: {
-  allowCustom?: boolean;
-  fieldClass: string;
-  idPrefix: string;
-  labelClass: string;
-  onChange: (next: RelayBalanceFormState) => void;
-  onPanelAccountChange: (next: RelayBalancePanelAccount) => void;
-  panelAccount: RelayBalancePanelAccount;
-  value: RelayBalanceFormState;
-}) {
-  const options = allowCustom
-    ? relayBalanceProviderOptions
-    : relayBalanceProviderOptions.filter((option) => option.value !== "custom");
-  const active =
-    relayBalanceProviderOptions.find((option) => option.value === value.provider) ?? options[0];
-  return (
-    <fieldset className="grid gap-1.5">
-      <legend className="text-[12px] font-semibold text-stone-600">中转站余额查询</legend>
-      <div
-        className={`mt-1.5 grid gap-1 rounded-lg bg-stone-100 p-1 ${
-          options.length === 5
-            ? "grid-cols-5"
-            : options.length === 4
-              ? "grid-cols-4"
-              : "grid-cols-3"
-        }`}
-      >
-        {options.map((option) => {
-          const selected = value.provider === option.value;
-          return (
-            <button
-              aria-label={`${idPrefix} 余额查询 ${option.label}`}
-              aria-pressed={selected}
-              className={`h-8 min-w-0 cursor-pointer whitespace-nowrap rounded-md px-1 text-[12px] font-semibold motion-control focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
-                selected ? "bg-white text-stone-950 shadow-sm" : "text-stone-600 hover:text-stone-900"
-              }`}
-              key={option.value}
-              onClick={() => onChange({ ...value, provider: option.value })}
-              title={option.hint}
-              type="button"
-            >
-              {option.label}
-            </button>
-          );
-        })}
-      </div>
-      <p className="text-[11px] text-stone-500">{active.hint}</p>
-      {value.provider === "ai-switch-saas" ? (
-        <label className={labelClass}>
-          SaaS 账户安全密钥
-          <input
-            aria-label={`${idPrefix} 余额查询 SaaS 账户安全密钥`}
-            autoComplete="off"
-            className={fieldClass}
-            onChange={(event) =>
-              onPanelAccountChange({ ...panelAccount, accessToken: event.target.value })
-            }
-            placeholder="sk-saas-account-…"
-            value={panelAccount.accessToken}
-          />
-          <span className="text-[11px] font-medium text-stone-500">
-            在 SaaS 用户站点「个人信息 → 账户查询安全密钥」创建；服务端只保存摘要，明文仅显示一次。
-          </span>
-        </label>
-      ) : null}
-      {value.provider === "new_api" ? (
-        <div className="grid gap-2">
-          <label className={labelClass}>
-            面板访问令牌
-            <input
-              aria-label={`${idPrefix} 余额查询面板访问令牌`}
-              autoComplete="off"
-              className={fieldClass}
-              onChange={(event) =>
-                onPanelAccountChange({ ...panelAccount, accessToken: event.target.value })
-              }
-              placeholder="可选，面板 个人设置 → 安全设置 → 系统访问令牌"
-              value={panelAccount.accessToken}
-            />
-            <span className="text-[11px] font-medium text-stone-500">
-              new-api
-              面板常把令牌设成「无限额度」，令牌级接口就只有已用、没有剩余，徽标只能显示「不限」。填上面板账户的访问令牌后改查账户剩余额度——那才是真正会用完的钱。同一面板下的多个账号会显示同一个数。
-            </span>
-          </label>
-          <label className={labelClass}>
-            面板用户 ID
-            <input
-              aria-label={`${idPrefix} 余额查询面板用户 ID`}
-              autoComplete="off"
-              className={fieldClass}
-              inputMode="numeric"
-              // The panel parses it with strconv.Atoi, so anything but digits is a
-              // 401 waiting to happen.
-              onChange={(event) =>
-                onPanelAccountChange({
-                  ...panelAccount,
-                  userId: event.target.value.replace(/\D/g, ""),
-                })
-              }
-              placeholder="例如 114514"
-              value={panelAccount.userId}
-            />
-            <span className="text-[11px] font-medium text-stone-500">
-              现有稳定版 new-api 都要求随访问令牌一起发送这个 ID，和令牌在同一个页面能看到；只有很新的版本可以不填。
-            </span>
-          </label>
-        </div>
-      ) : null}
-      {value.provider === "custom" && allowCustom ? (
-        <div className="grid gap-2">
-          <label className={labelClass}>
-            请求 URL
-            <input
-              aria-label={`${idPrefix} 余额查询请求 URL`}
-              className={fieldClass}
-              onChange={(event) => onChange({ ...value, endpoint: event.target.value })}
-              placeholder="https://panel.example.com/api/billing"
-              value={value.endpoint}
-            />
-          </label>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label className={labelClass}>
-              剩余额度路径
-              <input
-                aria-label={`${idPrefix} 余额查询剩余额度路径`}
-                className={fieldClass}
-                onChange={(event) => onChange({ ...value, remainingPath: event.target.value })}
-                placeholder="data.total_available"
-                value={value.remainingPath}
-              />
-            </label>
-            <label className={labelClass}>
-              已用额度路径
-              <input
-                aria-label={`${idPrefix} 余额查询已用额度路径`}
-                className={fieldClass}
-                onChange={(event) => onChange({ ...value, usedPath: event.target.value })}
-                placeholder="可选，如 data.total_used"
-                value={value.usedPath}
-              />
-            </label>
-            <label className={labelClass}>
-              总额度路径
-              <input
-                aria-label={`${idPrefix} 余额查询总额度路径`}
-                className={fieldClass}
-                onChange={(event) => onChange({ ...value, limitPath: event.target.value })}
-                placeholder="可选，如 data.total_granted"
-                value={value.limitPath}
-              />
-            </label>
-            <label className={labelClass}>
-              套餐名路径
-              <input
-                aria-label={`${idPrefix} 余额查询套餐名路径`}
-                className={fieldClass}
-                onChange={(event) => onChange({ ...value, planPath: event.target.value })}
-                placeholder="可选，如 data.group"
-                value={value.planPath}
-              />
-            </label>
-            <label className={labelClass}>
-              单位
-              <input
-                aria-label={`${idPrefix} 余额查询单位`}
-                className={fieldClass}
-                onChange={(event) => onChange({ ...value, unit: event.target.value })}
-                placeholder="留空按 USD"
-                value={value.unit}
-              />
-            </label>
-            <label className={labelClass}>
-              换算除数
-              <input
-                aria-label={`${idPrefix} 余额查询换算除数`}
-                className={fieldClass}
-                onChange={(event) => onChange({ ...value, divisor: event.target.value })}
-                placeholder="留空按 1；new-api 类面板常见 500000"
-                value={value.divisor}
-              />
-            </label>
-          </div>
-        </div>
-      ) : null}
-    </fieldset>
-  );
-}
-
 /**
  * Poll interval for the route proxy status query. While the proxy is stopped the
  * interval backs off to 15s: a fixed 1s meant every open tab kept one request
@@ -3596,6 +3228,14 @@ export function AccountsScreen({
   const accountKeyword = accountSearchText.trim();
   const [accountKindFilter, setAccountKindFilter] = useState<"official" | "api" | "">("");
   const [accountProviderFilter, setAccountProviderFilter] = useState("");
+  const providerCatalog = useQuery({
+    queryKey: ["account-provider-catalog"], queryFn: () => accountProviderCatalog(), retry: false,
+  });
+  const apiAccountProviders = useMemo(() => providerChoices(providerCatalog.data, [
+    ...(providerCatalog.data?.stored_ids ?? []), ...(accountProviderFilter.includes(":") ? [accountProviderFilter] : []),
+  ]), [providerCatalog.data, accountProviderFilter]);
+  const accountSourceFilters = useMemo(() => sourceFilters(apiAccountProviders), [apiAccountProviders]);
+  const accountProviderLabel = (id: string) => apiAccountProviders.find((p) => p.value === id)?.label ?? builtinProviderLabel(id);
   const effectiveKindFilter = mediaView ? "api" : accountKindFilter || null;
   const activeSourceFilterKey = accountSourceFilters.find((item) => item.kind === null
     ? !accountKindFilter && !accountProviderFilter
@@ -3688,8 +3328,6 @@ export function AccountsScreen({
   // Base URL, mappings and the rest in place for the next round.
   const [resetFormAfterCreate, setResetFormAfterCreate] = useState(true);
   const [officialText, setOfficialText] = useState("");
-  const [apiProvider, setApiProvider] = useState<ApiAccountProvider | null>(null);
-  const [editApiProvider, setEditApiProvider] = useState("custom");
   const [officialBatchName, setOfficialBatchName] = useState("");
   const [oauthText, setOAuthText] = useState("[]");
   const [oauthImportOwner] = useState(() => new OAuthImportOwner());
@@ -3801,10 +3439,6 @@ export function AccountsScreen({
   const [editRelayBalancePanelAccount, setEditRelayBalancePanelAccount] =
     useState<RelayBalancePanelAccount>(emptyRelayBalancePanelAccount);
   const [editRelayBalanceError, setEditRelayBalanceError] = useState<string | null>(null);
-  /// Held apart from `editingCredential` so pressing 立即查询 in the drawer can
-  /// show the fresh reading without re-hydrating (and discarding) unsaved edits.
-  const [editRelayBalanceSnapshot, setEditRelayBalanceSnapshot] =
-    useState<RelayBalanceSnapshot | null>(null);
   const [editApiKeyField, setEditApiKeyField] = useState<AnthropicApiKeyField>("ANTHROPIC_API_KEY");
   const [editSecretJson, setEditSecretJson] = useState("{}");
   const [editConfigJson, setEditConfigJson] = useState("{}");
@@ -3813,6 +3447,35 @@ export function AccountsScreen({
   const [editFetchedModels, setEditFetchedModels] = useState<FetchedRouteModel[]>([]);
   const [editFetchModelsError, setEditFetchModelsError] = useState<string | null>(null);
   const [editPreviewJson, setEditPreviewJson] = useState("{}");
+  const createProvider = useProviderPicker(providerCatalog.data, createOpen && createMode === "api" ? `create:${activePlatform}` : null, apiBaseUrl);
+  const editProvider = useProviderPicker(providerCatalog.data, editingCredential?.kind === "api" ? editingCredential.id : null,
+    editApiBaseUrl, editingCredential ? accountProvider(editingCredential) : undefined);
+  const editBalanceDirty = !!editingCredential && editingCredential.kind === "api" && (
+    editApiBaseUrl.trim() !== stringFromRecord(parseJsonObject(editingCredential.config_json), "base_url") ||
+    editApiKey.trim() !== stringFromRecord(parseJsonObject(editingCredential.secret_payload_json), "api_key") ||
+    relayBalanceSettingsDirty(editingCredential, editRelayBalance, editRelayBalancePanelAccount, editProvider.active)
+  );
+  // Credentials pasted for one host must not silently follow a new preset,
+  // URL edit or prefix adjustment. Initial drawer hydration is not an edit.
+  function changePanelUrl(url: string, editing: boolean) {
+    if (editing) {
+      if (url.trim() !== editApiBaseUrl.trim()) setEditRelayBalancePanelAccount(emptyRelayBalancePanelAccount);
+      setEditApiBaseUrl(url);
+    } else {
+      if (url.trim() !== apiBaseUrl.trim()) setApiRelayBalancePanelAccount(emptyRelayBalancePanelAccount);
+      setApiBaseUrl(url);
+    }
+  }
+  const editApiProvider = editProvider.selected;
+  const [taskChanges, setTaskChanges] = useState<Record<string, boolean>>({});
+  useEffect(() => setTaskChanges({}), [editingCredential?.id, editApiProvider, editProvider.revision]);
+  // If the local catalog resolves after drawer hydration, recover only the
+  // exact unavailable selection; never overwrite an edit or copy another driver.
+  useEffect(() => {
+    if (!editingCredential || editProvider.active?.id !== editingCredential.provider) return;
+    const stored = relayBalanceFormFromConfig(parseJsonObject(editingCredential.config_json), editProvider.active);
+    setEditRelayBalance(form => form.provider === "unavailable" && form.unavailableId === stored.provider ? stored : form);
+  }, [editingCredential?.id, editProvider.active]);
   const [lastRouteAccount, setLastRouteAccount] = useState<string | null>(null);
   const [modelTestModels, setModelTestModels] = useState<ModelTestModelMap>(
     () => loadModelTestModels(),
@@ -3843,8 +3506,16 @@ export function AccountsScreen({
   const [refreshingRelayBalanceId, setRefreshingRelayBalanceId] = useState<string | null>(null);
   const [relayBalanceMessage, setRelayBalanceMessage] = useState<string | null>(null);
   const [relayBalanceStatusById, setRelayBalanceStatusById] = useState<
-    Record<string, { snapshot: RelayBalanceSnapshot | null; error: string | null }>
+    Record<string, { scope: string; snapshot: RelayBalanceSnapshot | null; error: string | null }>
   >({});
+  // A refresh can outlive the drawer that started it. Both the row and the
+  // drawer read the result by account and driver, never from a shared draft.
+  const editBalanceConfig = editingCredential?.kind === "api" ? parseJsonObject(editingCredential.config_json) : null;
+  const editBalanceStatus = editingCredential && relayBalanceStatusById[editingCredential.id];
+  const editRelayBalanceSnapshot = editBalanceConfig
+    ? (editBalanceStatus?.scope === balanceScope(editBalanceConfig) ? editBalanceStatus.snapshot : null)
+      ?? relayBalanceSnapshotFromConfig(editBalanceConfig)
+    : null;
   const autoQuotaRefreshedPlatform = useRef<string | null>(null);
   const [modelTestOutcome, setModelTestOutcome] = useState<RoutePoolModelTestOutcome | null>(null);
   const [modelTestAutoCloseIn, setModelTestAutoCloseIn] = useState<number | null>(null);
@@ -4401,7 +4072,6 @@ export function AccountsScreen({
   const resetCreateForm = useCallback(() => {
     const nextInterfaceFormat = defaultInterfaceFormat(activePlatform, capabilityFilter);
     setOfficialText("");
-    setApiProvider(null);
     setOfficialBatchName("");
     setOAuthText("[]");
     setOAuthBatchName("");
@@ -4484,7 +4154,6 @@ export function AccountsScreen({
     setEditProxyError(null);
     if (editingCredential.kind === "api") {
       const interfaceFormat = interfaceFormatFromConfig(config);
-      setEditApiProvider(accountProvider(editingCredential));
       setEditApiKey(stringFromRecord(secret, "api_key"));
       setEditApiBaseUrl(stringFromRecord(config, "base_url"));
       setEditApiInterfaceFormat(interfaceFormat);
@@ -4503,9 +4172,8 @@ export function AccountsScreen({
       setEditInlineRemoteImages(inlineRemoteImagesFromConfig(config));
       setEditTurnReminder(turnReminderFromConfig(config));
       setEditTurnReminderText(turnReminderTextFromConfig(config));
-      setEditRelayBalance(relayBalanceFormFromConfig(config));
+      setEditRelayBalance(relayBalanceFormFromConfig(config, providerCatalog.data?.providers.find(p => p.id === editingCredential.provider)));
       setEditRelayBalancePanelAccount(relayBalancePanelAccountFromSecret(secret));
-      setEditRelayBalanceSnapshot(relayBalanceSnapshotFromConfig(config));
       setEditApiKeyDecodeError(null);
       setEditApiKeyOcrError(null);
     } else {
@@ -4529,7 +4197,6 @@ export function AccountsScreen({
       setEditTurnReminderText("");
       setEditRelayBalance(emptyRelayBalanceForm);
       setEditRelayBalancePanelAccount(emptyRelayBalancePanelAccount);
-      setEditRelayBalanceSnapshot(null);
       setEditApiKeyDecodeError(null);
       setEditApiKeyOcrError(null);
     }
@@ -4669,6 +4336,8 @@ export function AccountsScreen({
     const accountPageQueryPrefix = ["route-credential-page", activePlatform] as const;
     const allCredentialsQueryKey = ["route-credentials-all", activePlatform] as const;
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["plugin-account-usage"] }),
+      queryClient.invalidateQueries({ queryKey: ["account-provider-catalog"] }),
       queryClient.invalidateQueries({
         queryKey: accountPageQueryPrefix,
         refetchType: "active",
@@ -4714,15 +4383,16 @@ export function AccountsScreen({
     if (!providerFilterFocus || consumedProviderFilterNonceRef.current === providerFilterFocus.nonce) {
       return;
     }
-    consumedProviderFilterNonceRef.current = providerFilterFocus.nonce;
     const entry = accountSourceFilters.find((item) => item.provider === providerFilterFocus.provider);
+    if (!entry && providerCatalog.isPending) return;
+    consumedProviderFilterNonceRef.current = providerFilterFocus.nonce;
     if (entry) {
       setAccountKindFilter(entry.kind ?? "");
       setAccountProviderFilter(entry.provider ?? "");
       setAccountPage(1);
     }
     onProviderFilterFocusConsumed?.(providerFilterFocus.nonce);
-  }, [onProviderFilterFocusConsumed, providerFilterFocus]);
+  }, [accountSourceFilters, onProviderFilterFocusConsumed, providerCatalog.isPending, providerFilterFocus]);
 
   const mergeCredentialsIntoCache = (imported: RouteCredential[]) => {
     if (!imported.length) {
@@ -4905,6 +4575,17 @@ export function AccountsScreen({
     await invalidateAccountData();
   }
 
+  const cancelCreate = () => {
+    setCreateOpen(false);
+    // Keep the URL/format pair and its reversible adjustment across dismissals,
+    // but never carry credentials or query authorization over to the next draft.
+    setApiKey("");
+    setApiKeyDecodeError(null);
+    setApiKeyOcrError(null);
+    setApiPreviewJson("");
+    setApiRelayBalance(emptyRelayBalanceForm);
+    setApiRelayBalancePanelAccount(emptyRelayBalancePanelAccount);
+  };
   const createMutation = useMutation({
     mutationFn: async () => {
       if (createMode === "external") {
@@ -4981,6 +4662,13 @@ export function AccountsScreen({
         normalizedMappings.mappings,
         setApiInterfaceFormat,
       );
+      const balanceError = relayBalanceFormError(apiRelayBalance);
+      if (balanceError) {
+        setCreateTab("advanced");
+        throw new Error(balanceError);
+      }
+      const reviewed = await createProvider.forCreate(apiRelayBalance);
+      const apiProvider = reviewed?.provider ?? createProvider.selected;
       const batch =
         apiKeys.length > 1
           ? await createBatch({
@@ -5027,7 +4715,7 @@ export function AccountsScreen({
           } : {}),
           user_agent: apiUserAgent.trim() || null,
           relay_balance_provider:
-            apiRelayBalance.provider === "none" || apiRelayBalance.provider === "custom"
+            !isBuiltinDriver(apiRelayBalance.provider) || apiRelayBalance.provider === "custom" || reviewed?.changes.some(f => f.driver)
               ? null
               : apiRelayBalance.provider,
           ...(panelAccount.accessToken
@@ -5037,11 +4725,10 @@ export function AccountsScreen({
             ? { relay_balance_access_token_user_id: panelAccount.userId }
             : {}),
         };
-        imported.push(
-          await createApiRouteCredential(
-            selectedApiKeyField ? { ...input, api_key_field: selectedApiKeyField } : input,
-          ),
-        );
+        const payload = selectedApiKeyField ? { ...input, api_key_field: selectedApiKeyField } : input;
+        imported.push(reviewed
+          ? await createApiRouteCredential(payload, structuredClone(reviewed))
+          : await createApiRouteCredential(payload));
       }
       return { imported, failed: [] };
     },
@@ -5327,32 +5014,31 @@ export function AccountsScreen({
   const relayBalanceMutation = useMutation({
     mutationFn: (id: string) => refreshRouteCredentialRelayBalance(id),
     onMutate: (id) => {
+      const row = credentials.find(c => c.id === id) ?? editingCredential;
+      const scope = balanceScope(parseJsonObject(row?.config_json ?? "{}"));
       setRefreshingRelayBalanceId(id);
       setRelayBalanceMessage(null);
       setRelayBalanceStatusById((current) => ({
         ...current,
-        [id]: { snapshot: current[id]?.snapshot ?? null, error: null },
+        [id]: { scope, snapshot: current[id]?.scope === scope ? current[id].snapshot : null, error: null },
       }));
     },
     onSuccess: async (outcome) => {
       mergeCredentialsIntoCache([outcome.credential]);
-      await invalidateAccountData();
       const snapshot = relayBalanceSnapshotFromConfig(
         parseJsonObject(outcome.credential.config_json),
       );
       setRelayBalanceStatusById((current) => ({
         ...current,
-        [outcome.credential.id]: { snapshot, error: outcome.message ?? null },
+        [outcome.credential.id]: { scope: balanceScope(parseJsonObject(outcome.credential.config_json)), snapshot, error: outcome.message ?? null },
       }));
-      setEditRelayBalanceSnapshot((current) =>
-        editingCredential?.id === outcome.credential.id ? snapshot : current,
-      );
+      await invalidateAccountData();
     },
     onError: (error, id) => {
       const message = formatApiError(error, "查询余额失败");
       setRelayBalanceStatusById((current) => ({
         ...current,
-        [id]: { snapshot: current[id]?.snapshot ?? null, error: message },
+        [id]: { scope: current[id]?.scope ?? "", snapshot: current[id]?.snapshot ?? null, error: message },
       }));
     },
     onSettled: () => {
@@ -5382,10 +5068,11 @@ export function AccountsScreen({
           const id = outcome.credential.id;
           if (!id) continue;
           next[id] = {
+            scope: balanceScope(parseJsonObject(outcome.credential.config_json)),
             snapshot: relayBalanceSnapshotFromConfig(
               parseJsonObject(outcome.credential.config_json),
             ),
-            error: outcome.source === "error" ? outcome.message ?? "查询余额失败" : null,
+            error: outcome.source === "skipped" ? null : outcome.message ?? (outcome.source === "error" ? "查询余额失败" : null),
           };
         }
         return next;
@@ -5395,7 +5082,7 @@ export function AccountsScreen({
         return;
       }
       const updated = outcomes.filter((item) => item.updated).length;
-      const failed = outcomes.filter((item) => item.source === "error").length;
+      const failed = outcomes.filter(item => item.source !== "skipped" && (item.source === "error" || !!item.message)).length;
       const parts = [`中转站账号 ${outcomes.length} 个`];
       if (updated) parts.push(`更新 ${updated}`);
       if (failed) parts.push(`失败 ${failed}`);
@@ -5667,6 +5354,7 @@ export function AccountsScreen({
               configWithFetchedModels,
               editRelayBalance,
               editRelayBalanceSnapshot,
+              editProvider.active,
             )
           : configWithFetchedModels;
       const configWithPipeline = { ...configWithRelayBalance };
@@ -5676,7 +5364,7 @@ export function AccountsScreen({
         editingCredential.kind === "api"
           ? apiPreviewJsonFromPayloads(activePlatform, nextSecretJson, nextConfigJson)
           : editPreviewJson.trim() || "{}";
-      const updated = await updateRouteCredential(editingCredential.id, {
+      const updateInput: UpdateRouteCredentialInput = {
         ...(editingCredential.kind === "api" ? { provider: editApiProvider } : {}),
         display_name: editName.trim(),
         email: editingCredential.kind === "api" ? null : editEmail.trim() || null,
@@ -5686,7 +5374,12 @@ export function AccountsScreen({
         secret_payload_json: nextSecretJson,
         config_json: nextConfigJson,
         preview_json: nextPreviewJson,
-      });
+      };
+      const review = editingCredential.kind === "api" ? await editProvider.forEdit(editRelayBalance,
+        JSON.stringify(configWithRelayBalance.relay_balance) !== JSON.stringify(parseJsonObject(editingCredential.config_json).relay_balance), taskChanges) : undefined;
+      const updated = review
+        ? await updateRouteCredential(editingCredential.id, updateInput, review)
+        : await updateRouteCredential(editingCredential.id, updateInput);
       const recovery: RecoveryRule = {
         mode: editRecoveryMode,
         times: editRecoveryMode === "scheduled" ? editRecoveryTimes : [],
@@ -5696,6 +5389,11 @@ export function AccountsScreen({
       return setRouteCredentialRecovery(updated.id, recovery);
     },
     onSuccess: async () => {
+      if (editingCredential) setRelayBalanceStatusById(current => {
+        const next = { ...current };
+        delete next[editingCredential.id];
+        return next;
+      });
       setEditingCredential(null);
       await invalidateAccountData();
     },
@@ -6647,6 +6345,11 @@ export function AccountsScreen({
     }
   };
 
+  const createDialog = useAccountDialogFocus<HTMLDivElement>(createOpen,
+    createMutation.isPending || oauthBusy ? undefined : cancelCreate);
+  const editDialog = useAccountDialogFocus<HTMLElement>(!!editingCredential,
+    updateMutation.isPending || deleteMutation.isPending || pendingDelete ? undefined : () => setEditingCredential(null));
+
   const floatingOperationNotices = createPortal(
     <div
       className="pointer-events-none fixed left-3 right-3 top-3 z-[90] flex max-h-[calc(100dvh-1.5rem)] flex-col items-end gap-2 overflow-y-auto sm:left-auto sm:right-4 sm:w-[min(42rem,calc(100vw-2rem))]"
@@ -7196,7 +6899,7 @@ export function AccountsScreen({
               <button
                 aria-label="新增账号"
                 className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-stone-900 px-3 text-[12px] font-semibold text-white motion-control hover:bg-stone-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2"
-                onClick={() => { setJoinPoolOnCreate(true); setCreateTab("basic"); setCreateOpen(true); }}
+                onClick={() => { createMutation.reset(); setJoinPoolOnCreate(true); setCreateTab("basic"); setCreateOpen(true); }}
                 title="新增供应商"
                 type="button"
               >
@@ -7323,6 +7026,15 @@ export function AccountsScreen({
                     ))}
                   </select>
                   </>
+                {providerCatalog.data?.providers.some((item) => item.available && item.pack_id) && (
+                  <ProviderBatchReview
+                    key={JSON.stringify([activePlatform, ...selectedAccountIds])}
+                    catalog={providerCatalog.data}
+                    selectedIds={selectedAccountIds}
+                    accounts={allCredentials ?? credentials}
+                    onApplied={invalidateAccountData}
+                  />
+                )}
                 <button
                   aria-label="导出选中账号"
                   className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 text-[12px] font-semibold text-stone-700 motion-control hover:bg-stone-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-stone-400"
@@ -7393,11 +7105,14 @@ export function AccountsScreen({
                   const modelIssues = credentialModelIssues(credential, cooldownNow);
                   const baseUrlLink = credentialBaseUrlLink(credential);
                   const credentialConfig = parseJsonObject(credential.config_json);
-                  const credentialRelayBalanceEnabled =
-                    credential.kind === "api" &&
-                    relayBalanceFormFromConfig(credentialConfig).provider !== "none";
-                  const relayBalanceSnapshot = relayBalanceSnapshotFromConfig(credentialConfig);
-                  const relayBalanceStatus = relayBalanceStatusById[credential.id];
+                  const balanceForm = relayBalanceFormFromConfig(
+                    credentialConfig,
+                    providerCatalog.data?.providers.find((provider) => provider.id === credential.provider),
+                  );
+                  const credentialRelayBalanceEnabled = credential.kind === "api" && canRefreshBalance(balanceForm);
+                  const relayBalanceSnapshot = credentialRelayBalanceEnabled ? relayBalanceSnapshotFromConfig(credentialConfig) : null;
+                  const status = relayBalanceStatusById[credential.id];
+                  const relayBalanceStatus = credentialRelayBalanceEnabled && status?.scope === balanceScope(credentialConfig) ? status : undefined;
                   // A failed refresh must not hide the reading that is still in
                   // the config. The batch path writes an `error` for every account
                   // whose panel did not answer, so nulling the snapshot here turned
@@ -7436,7 +7151,9 @@ export function AccountsScreen({
                   const relayBalanceToneClass =
                     relayBalanceTag?.toneClass ??
                     (relayBalanceError ? "bg-rose-50 text-rose-700" : "bg-teal-50 text-teal-800");
-                  const relayBalanceBlock = !relayBalanceRefreshable ? (
+                  const relayBalanceBlock = credential.kind === "api" && balanceForm.provider === "unavailable" ? (
+                    <span className="text-xs text-amber-700" title={balanceForm.unavailableId}>余额驱动不可用</span>
+                  ) : !relayBalanceRefreshable ? (
                     relayBalanceTag ? (
                       <span
                         className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${relayBalanceTag.toneClass}`}
@@ -7933,7 +7650,10 @@ export function AccountsScreen({
                                   className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[12px] font-medium text-stone-700 motion-control hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-45"
                                   disabled={action.disabled}
                                   key={action.key}
-                                  onClick={() => {
+                                  onClick={(event) => {
+                                    // The menu item unmounts; return to its persistent row trigger instead.
+                                    if (action.key === "edit") event.currentTarget.closest("[data-account-action-menu]")
+                                      ?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.focus();
                                     setOpenActionMenuId(null);
                                     action.onClick();
                                   }}
@@ -8938,12 +8658,10 @@ export function AccountsScreen({
       {createOpen && (
         <div className="motion-overlay fixed inset-0 z-50 grid place-items-center bg-stone-950/35 p-4 backdrop-blur-sm"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
-              setCreateOpen(false);
-            }
+            if (event.target === event.currentTarget) cancelCreate();
           }}
         >
-          <div aria-label="新增账号" aria-modal="true" role="dialog" className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white p-4 shadow-2xl">
+          <div {...createDialog} aria-label="新增账号" aria-modal="true" role="dialog" className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white p-4 shadow-2xl">
             <div className="flex shrink-0 items-center justify-between gap-4">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-400">
@@ -8954,7 +8672,7 @@ export function AccountsScreen({
               <button
                 aria-label="关闭新增账号"
                 className="rounded-xl border border-stone-200 p-1.5 text-stone-500 motion-control hover:bg-stone-50"
-                onClick={() => setCreateOpen(false)}
+                onClick={cancelCreate}
                 type="button"
               >
                 <X className="h-4 w-4" />
@@ -9074,7 +8792,7 @@ export function AccountsScreen({
                       idPrefix="创建"
                       labelClass={labelClass}
                       onApply={(preset) => {
-                        setApiBaseUrl(preset.baseUrl);
+                        changePanelUrl(preset.baseUrl, false);
                         setApiBaseUrlAdjustment(null);
                         setApiInterfaceFormat(preset.interfaceFormat);
                         setApiMappings(mappingsWithMediaCapability(preset.modelMappings.map((mapping) => ({ ...mapping })), capabilityFilter));
@@ -9094,22 +8812,7 @@ export function AccountsScreen({
                         value={apiName}
                       />
                     </label>
-                    <label className={labelClass}>
-                      API 账号来源
-                      <select
-                        aria-label="API 账号来源"
-                        className={fieldClass}
-                        onChange={(event) => setApiProvider((event.target.value || null) as ApiAccountProvider | null)}
-                        value={apiProvider ?? ""}
-                      >
-                        <option value="">自动识别</option>
-                        {apiAccountProviders.map((item) => (
-                          <option key={item.value} value={item.value}>
-                            {item.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <ProviderPicker picker={createProvider} fieldClass={fieldClass} labelClass={labelClass} />
                     <label className={labelClass}>
                       API Key
                       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
@@ -9164,7 +8867,7 @@ export function AccountsScreen({
                         aria-label="Base URL"
                         className={fieldClass}
                         onChange={(event) => {
-                          setApiBaseUrl(event.target.value);
+                          changePanelUrl(event.target.value, false);
                           setApiBaseUrlAdjustment(null);
                           setApiFetchedModels([]);
                           setApiFetchModelsError(null);
@@ -9189,7 +8892,7 @@ export function AccountsScreen({
                             setApiInterfaceFormat(interfaceFormat);
                             setApiBaseUrlAdjustment(adjustment);
                             if (adjustment) {
-                              setApiBaseUrl(adjustment.adjustedBaseUrl);
+                              changePanelUrl(adjustment.adjustedBaseUrl, false);
                             }
                             setApiFetchedModels([]);
                             setApiFetchModelsError(null);
@@ -9274,8 +8977,9 @@ export function AccountsScreen({
                       onChange={setApiContentRejectionCompat}
                     />
                     </> : null}
-                    <RelayBalanceFields
-                      allowCustom={false}
+                    <BalanceDriverField
+                      provider={createProvider.active}
+                      allowCustom={balanceFeature(createProvider.active)?.drivers.includes("custom") ?? false}
                       fieldClass={fieldClass}
                       idPrefix="创建"
                       labelClass={labelClass}
@@ -9499,7 +9203,7 @@ export function AccountsScreen({
             <div className="mt-4 flex shrink-0 justify-end gap-2 border-t border-stone-100 bg-white pt-3">
               <button
                 className={secondaryButtonClass}
-                onClick={() => setCreateOpen(false)}
+                onClick={cancelCreate}
                 type="button"
               >
                 取消
@@ -9534,7 +9238,8 @@ export function AccountsScreen({
             }
           }}
         >
-          <aside className="m-3 h-[calc(100%-1.5rem)] w-full max-w-2xl overflow-y-auto rounded-2xl border border-stone-200 bg-white p-4 shadow-2xl">
+          <aside {...editDialog} aria-label="编辑账号" aria-modal="true" role="dialog"
+            className="m-3 h-[calc(100%-1.5rem)] w-full max-w-2xl overflow-y-auto rounded-2xl border border-stone-200 bg-white p-4 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-400">
@@ -9688,8 +9393,11 @@ export function AccountsScreen({
               ) : null}
               {editTab === "requestProcessing" ? (
                 <>
-                  <PipelineFlowEditor
+                  <ProviderFeatures
+                    provider={editProvider.active}
                     catalog={flowCatalog}
+                    providerMiddlewareIds={(packCatalogQuery.data ?? []).filter(pack => pack.schema_version === 2 && pack.has_middleware)
+                      .map(pack => `pack:${pack.id}`)}
                     onChange={setEditPipeline}
                     pipeline={editPipeline}
                   />
@@ -9917,21 +9625,33 @@ export function AccountsScreen({
                     {editApiKeyDecodeError && <span className="text-[12px] font-semibold text-red-700">{editApiKeyDecodeError}</span>}
                     {editApiKeyOcrError && <span className="text-[12px] font-semibold text-red-700">{editApiKeyOcrError}</span>}
                   </label>
-                  <label className={labelClass}>
-                    API 账号来源
-                    <select
-                      aria-label="编辑 API 账号来源"
-                      className={fieldClass}
-                      onChange={(event) => setEditApiProvider(event.target.value)}
-                      value={editApiProvider}
-                    >
-                      {[...apiAccountProviders, ...(apiAccountProviders.some((item) => item.value === editApiProvider) ? [] : [{ value: editApiProvider, label: editApiProvider }])].map((item) => (
-                        <option key={item.value} value={item.value}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <ProviderPicker picker={editProvider} fieldClass={fieldClass} labelClass={labelClass}
+                    stage={(draft, provider) => {
+                      const views = describeFeatures(editPipeline, flowCatalog, featureRecipes(editPipeline, flowCatalog, provider));
+                      let next = editPipeline;
+                      for (const change of draft.changes) {
+                        const view = views.find(v => v.id === change.id && v.provider);
+                        if (!view || view.state === "bypassed" || view.state === "unavailable") return false;
+                        next = editFeature(next, view, { enabled: change.enabled });
+                      }
+                      setEditPipeline(next);
+                      return true;
+                    }}
+                    savedVersion={(parseJsonObject(editingCredential.config_json).provider_options as { template_version?: number } | undefined)?.template_version} />
+                  {editProvider.active?.pack_id && <ProviderTasks
+                    key={`${editingCredential.id}:${editProvider.revision}`}
+                    accountId={editingCredential.id} name={editingCredential.display_name} provider={editProvider.active}
+                    config={editingCredential.provider === editProvider.active.id ? parseJsonObject(editingCredential.config_json) : {}}
+                    changes={taskChanges} onChange={(id, enabled) => setTaskChanges(current => ({ ...current, [id]: enabled }))}
+                    dirty={editingCredential.provider !== editProvider.active.id || editBalanceDirty ||
+                      editProxyUrl.trim() !== stringFromRecord(parseJsonObject(editingCredential.config_json), "proxy_url")}
+                    onModels={models => { setEditFetchedModels(models); setEditFetchModelsError(null); }}
+                    onBalance={snapshot => {
+                      const scope = balanceScope(parseJsonObject(editingCredential.config_json));
+                      setRelayBalanceStatusById(current => ({ ...current, [editingCredential.id]: { scope, snapshot, error: null } }));
+                      void invalidateAccountData();
+                    }}
+                  />}
                   {capabilityFilter === IMAGE_CAPABILITY ? <PresetFields
                       extraPresets={pluginPresets}
                     capabilityFilter={capabilityFilter}
@@ -9943,7 +9663,7 @@ export function AccountsScreen({
                     labelClass={labelClass}
                     platform={activePlatform}
                     onApply={(preset) => {
-                      setEditApiBaseUrl(preset.baseUrl);
+                      changePanelUrl(preset.baseUrl, true);
                       setEditApiBaseUrlAdjustment(null);
                       setEditApiInterfaceFormat(preset.interfaceFormat);
                       setEditModelMappings(mappingsWithMediaCapability(preset.modelMappings.map((mapping) => ({ ...mapping })), capabilityFilter));
@@ -9957,7 +9677,7 @@ export function AccountsScreen({
                       aria-label="编辑 Base URL"
                       className={fieldClass}
                       onChange={(event) => {
-                        setEditApiBaseUrl(event.target.value);
+                        changePanelUrl(event.target.value, true);
                         setEditApiBaseUrlAdjustment(null);
                         setEditFetchedModels([]);
                         setEditFetchModelsError(null);
@@ -9982,7 +9702,7 @@ export function AccountsScreen({
                           setEditApiInterfaceFormat(interfaceFormat);
                           setEditApiBaseUrlAdjustment(adjustment);
                           if (adjustment) {
-                            setEditApiBaseUrl(adjustment.adjustedBaseUrl);
+                            changePanelUrl(adjustment.adjustedBaseUrl, true);
                           }
                           setEditFetchedModels([]);
                           setEditFetchModelsError(null);
@@ -10055,7 +9775,8 @@ export function AccountsScreen({
               {editTab === "advanced" && editingCredential.kind === "api" ? (
                 <>
                   <div className="grid gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2">
-                    <RelayBalanceFields
+                    <BalanceDriverField
+                      provider={editProvider.active}
                       fieldClass={fieldClass}
                       idPrefix="编辑"
                       labelClass={labelClass}
@@ -10072,17 +9793,12 @@ export function AccountsScreen({
                         {editRelayBalanceError}
                       </p>
                     ) : null}
-                    {editRelayBalance.provider !== "none" &&
-                    relayBalanceSettingsDirty(
-                      editingCredential,
-                      editRelayBalance,
-                      editRelayBalancePanelAccount,
-                    ) ? (
+                    {editRelayBalance.provider !== "none" && editRelayBalance.provider !== "unavailable" && editBalanceDirty ? (
                       <p className="text-[11px] font-semibold text-amber-700">
-                        立即查询用的是已保存的设置，刚改的这些要先保存修改才会生效。
+                        刚改的这些要先保存修改才会生效，保存后可立即查询。
                       </p>
                     ) : null}
-                    {editRelayBalance.provider === "none" ? null : editRelayBalanceSnapshot ? (
+                    {!canRefreshBalance(editRelayBalance) || editBalanceDirty ? null : editRelayBalanceSnapshot ? (
                       <div className="flex flex-wrap items-center gap-2 border-t border-stone-100 pt-2">
                         <span
                           className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${

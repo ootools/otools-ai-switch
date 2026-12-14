@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BarChart3, Bot, Boxes, History, Images, Info, Layers3, Network, PlugZap, ScrollText, Server, Settings2, Sparkles } from "lucide-react";
+import { BarChart3, Bot, Boxes, History, Images, Info, Layers3, Network, PlugZap, Puzzle, ScrollText, Server, Settings2, Sparkles } from "lucide-react";
 import type { NavigationNode, NavigationItem } from "../app/contributions";
 import { modalityScreenById } from "../lib/accountModalities";
 import { useI18n } from "../lib/i18n";
@@ -14,6 +14,7 @@ export function useHostNavigation(_options: { activeScreen: string }): readonly 
     item("Suppliers",t("nav.suppliers"),Boxes,{variant:"primary",activeFor:Object.values(modalityScreenById)}),
     item("ClientSetup",t("nav.agents"),Bot),item("Traffic",t("nav.traffic"),Network),
     item("Sessions",t("nav.sessions"),History),item("Stats",t("nav.stats"),BarChart3),item("RequestLog",t("nav.requestLog"),ScrollText),
+    item("Plugins",t("nav.plugins"),Puzzle),
     {kind:"group",id:"core:other",label:t("nav.other"),icon:Layers3,collapsible:true,expanded:otherOpen,onToggle:()=>setOtherOpen(value=>!value),items:[
       item("ImageGen",t("nav.imagegen"),Images),item("MCP",t("nav.mcp"),PlugZap),item("Skills",t("nav.skills"),Sparkles),
     ]},

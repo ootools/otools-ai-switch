@@ -69,7 +69,8 @@ function TrafficAccountBalanceBadge({ balance, depleted = false }: { balance?: R
     const unit = balance.unit?.trim() || "USD";
     amount = unit === "USD" ? `$${value}` : `${value} ${unit}`;
   }
-  const label = balance.unlimited ? t("traffic.unlimitedBalance") : t("traffic.balance", { amount });
+  const amountLabel = balance.unlimited ? t("traffic.unlimitedBalance") : t("traffic.balance", { amount });
+  const label = balance.account_level ? `${t("traffic.accountLevel")} · ${amountLabel}` : amountLabel;
   return <span className={`traffic-account-balance ${depleted ? "traffic-balance-depleted" : ""}`} data-testid="traffic-account-balance"
     title={depleted ? `${label} · ${t("traffic.simulationAccountDepleted")}` : label} aria-label={depleted ? `${label} · ${t("traffic.simulationAccountDepleted")}` : undefined}>
     {label}

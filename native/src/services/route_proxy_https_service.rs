@@ -1467,6 +1467,7 @@ mod tests {
                 config_writes: ConfigWriteRuntimeState::default(),
                 deeplink_protocols:
                     crate::services::deeplink_protocol_service::DeepLinkProtocolRuntime::default(),
+                provider_tasks: Default::default(),
                 close_to_tray: crate::app_state::CloseToTrayRuntime::default(),
                 route_proxy: RouteProxyRuntimeState::default(),
                 event_broadcaster: Arc::new(WebEventBroadcaster::default()),

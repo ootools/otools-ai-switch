@@ -8,7 +8,7 @@ AI Switch 的内置插件与本地安装的中间件使用相同的 descriptor�
 
 ## 包清单
 
-目录包含 `plugin.json`、`middleware.js`。清单仍使用 `schema_version: 1`；宿主接口版本在 `contributes.middleware.descriptor.api_version` 中声明。descriptor 的 id 最终由宿主规范为 `pack:<清单 id>`，不能冒充内置 ID。
+目录包含 `plugin.json`、`middleware.js`。以下独立中间件使用 `schema_version: 1`。[星驰示例](../../examples/providers/xingchi/)演示在 V2 供应商包中使用同一套钩子；宿主接口版本在 `contributes.middleware.descriptor.api_version` 中声明。descriptor 的 id 最终由宿主规范为 `pack:<清单 id>`，不能冒充内置 ID。
 
 ```json
 {
@@ -40,7 +40,7 @@ AI Switch 的内置插件与本地安装的中间件使用相同的 descriptor�
 }
 ```
 
-`lane` 支持 request/response/recovery/both；`kind` 支持 transform/schedule。`config_fields` 支持 number/bool/select/textarea，以及通用 userAgent（预设＋文本）和 headers（名称／值／操作列表）编辑器。`rule_editor` 可为 retry/stream/health，`class_limits_editor: true` 显示分类次数设置；对第三方与内置均有效。`defaults` 与账号保存的 config 合并后提供为 `ctx.config`。
+`lane` 支持 request/response/recovery/both；`kind` 支持 transform/schedule。`config_fields` 支持 number/bool/select/textarea，以及通用 userAgent（预设＋文本）和 headers（名称／值／操作列表）编辑器。`rule_editor` 可为 retry/stream/health，`class_limits_editor: true` 显示分类次数设置；对第三方与内置均有效。内置与 V1 中间件将 `defaults` 和账号保存的 config 合并后提供为 `ctx.config`。V2 中间件仅在新建实例时复制默认值，调用时使用账号已存的参数，详见 [V2 生命周期](provider-api.md#v2-中间件的配置与生命周期)。
 
 ## 生命周期
 

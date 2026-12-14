@@ -95,7 +95,7 @@ export function CodexChannelsScreen({
 }) {
   const { t } = useI18n();
   const [storedSegment, setSegment] = useState<CodexSegment>(() =>
-    initialSegment ?? readStoredSegment(),
+    providerFilterFocus ? "general" : initialSegment ?? readStoredSegment(),
   );
   const segment = modality ?? storedSegment;
 

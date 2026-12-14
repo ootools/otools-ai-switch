@@ -938,6 +938,7 @@ mod tests {
             pool,
             config_writes: Default::default(),
             deeplink_protocols: Default::default(),
+            provider_tasks: Default::default(),
             close_to_tray: Default::default(),
             route_proxy: Default::default(),
             event_broadcaster: Default::default(),

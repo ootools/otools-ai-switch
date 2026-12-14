@@ -3,7 +3,14 @@
 use crate::error::AppError;
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
-pub static LIFECYCLE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+// The last disable epoch of each installation, keyed by workspace + package.
+// Only in-flight scopes need it; durable account grants survive a global toggle.
+pub(crate) static LIFECYCLE: tokio::sync::RwLock<BTreeMap<PathBuf, uuid::Uuid>> =
+    tokio::sync::RwLock::const_new(BTreeMap::new());
+
 // Bounded lock striping serializes account-event composition, including duplicate
 // deliveries, so committed field ownership cannot split across two dispatches.
 fn composition_lock(account: &str) -> &'static tokio::sync::Mutex<()> {
@@ -128,7 +135,7 @@ pub async fn execute(
         }
     }
     // Bounded per-account receipts; request events only need recent duplicate suppression.
-    sqlx::query("DELETE FROM plugin_effect_receipts WHERE account_id=? AND rowid NOT IN (SELECT rowid FROM plugin_effect_receipts WHERE account_id=? ORDER BY rowid DESC LIMIT 4096)").bind(account).bind(account).execute(&mut *tx).await.map_err(db)?;
+    sqlx::query("DELETE FROM plugin_effect_receipts WHERE account_id=? AND plugin_id NOT LIKE 'provider-task:%' AND rowid NOT IN (SELECT rowid FROM plugin_effect_receipts WHERE account_id=? AND plugin_id NOT LIKE 'provider-task:%' ORDER BY rowid DESC LIMIT 4096)").bind(account).bind(account).execute(&mut *tx).await.map_err(db)?;
     tx.commit().await.map_err(db)?;
     crate::services::plugin_host::trace(
         plugin,

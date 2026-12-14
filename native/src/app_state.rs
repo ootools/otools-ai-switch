@@ -49,6 +49,7 @@ pub struct AppState {
     pub config_writes: ConfigWriteRuntimeState,
     pub deeplink_protocols: DeepLinkProtocolRuntime,
     pub close_to_tray: CloseToTrayRuntime,
+    pub provider_tasks: Arc<crate::services::provider_tasks::ProviderTasks>,
     pub route_proxy: RouteProxyRuntimeState,
     pub event_broadcaster: Arc<WebEventBroadcaster>,
 }

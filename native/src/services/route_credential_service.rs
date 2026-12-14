@@ -9,9 +9,12 @@ use crate::models::external_client_import::{
     EXTERNAL_CLIENT_MAX_ITEMS, EXTERNAL_CLIENT_MAX_SOURCE_BYTES,
 };
 use crate::models::platform::{ApiDialect, PlatformId, PlatformOperation};
+use crate::models::account_provider::ProviderCatalog;
+use crate::services::provider_account::{self, ProviderDraft};
+use crate::services::provider_registry::{builtins, validate_api_choice};
 use crate::models::route_credential::{
     is_fallback_mapping, is_masked_secret_payload, normalize_anthropic_api_key_field,
-    AccountProvider, CopyRouteCredentialInput, CreateApiRouteCredentialInput,
+    CopyRouteCredentialInput, CreateApiRouteCredentialInput,
     ImportOfficialFilesInput, ImportOfficialTextInput, ModelMapping, ReorderRouteCredentialInput,
     RouteCredential, RouteCredentialFailurePolicy, RouteCredentialImportFailure,
     RouteCredentialImportResult, RouteCredentialPage, RouteCredentialPageRequest,
@@ -167,6 +170,15 @@ impl RouteCredentialService {
         pool: &SqlitePool,
         input: CreateApiRouteCredentialInput,
     ) -> Result<RouteCredential, AppError> {
+        Self::create_api_with_catalog(pool, input, builtins(), None).await
+    }
+
+    pub async fn create_api_with_catalog(
+        pool: &SqlitePool,
+        input: CreateApiRouteCredentialInput,
+        catalog: &ProviderCatalog,
+        draft: Option<ProviderDraft>,
+    ) -> Result<RouteCredential, AppError> {
         let platform = PlatformId::parse(&input.platform)?;
         PlatformCapabilityService::require(platform, PlatformOperation::RouteCredentials)?;
         validate_required("display_name", &input.display_name)?;
@@ -174,18 +186,8 @@ impl RouteCredentialService {
         validate_required("base_url", &input.base_url)?;
         // 在 `platform` 被 shadow 成 `&str` 之前校验：合法取值**按平台分**。
         validate_interface_format(platform, &input.interface_format)?;
-        let provider = input
-            .provider
-            .as_deref()
-            .map(|value| {
-                AccountProvider::parse_api(value).ok_or_else(|| AppError::Validation {
-                    code: "validation.account_provider",
-                    message: "API provider must be custom, openrouter, packycode, or agentrouter"
-                        .to_string(),
-                    details: None,
-                    recoverable: true,
-                })
-            })
+        let provider = input.provider.as_deref()
+            .map(|id| validate_api_choice(catalog, id, None))
             .transpose()?;
         let platform = platform.as_str();
         crate::services::responses_plaintext_reasoning::validate(
@@ -301,6 +303,9 @@ impl RouteCredentialService {
             false,
         );
         config["pipeline"] = serde_json::to_value(pipeline)?;
+        if let Some(draft) = &draft {
+            provider_account::apply_reviewed(&mut config, provider.as_deref().unwrap_or(""), None, draft, catalog)?;
+        }
         let config_json = config.to_string();
         let preview_json = input.preview_json.unwrap_or_else(|| {
             RoutePreviewService::generate(&platform, "api", &secret_payload_json, &config_json)
@@ -320,7 +325,7 @@ impl RouteCredentialService {
             crate::models::route_credential::DEFAULT_ROUTE_CREDENTIAL_PRIORITY,
             crate::models::route_credential::DEFAULT_ROUTE_CREDENTIAL_MAX_CONCURRENCY,
             None,
-            provider.map(AccountProvider::as_str),
+            provider.as_deref(),
         )
         .await?;
         best_effort_sync(pool, platform).await;
@@ -420,6 +425,16 @@ impl RouteCredentialService {
         id: String,
         input: UpdateRouteCredentialInput,
     ) -> Result<RouteCredential, AppError> {
+        Self::update_with_catalog(pool, id, input, builtins(), None).await
+    }
+
+    pub async fn update_with_catalog(
+        pool: &SqlitePool,
+        id: String,
+        input: UpdateRouteCredentialInput,
+        catalog: &ProviderCatalog,
+        draft: Option<ProviderDraft>,
+    ) -> Result<RouteCredential, AppError> {
         validate_required("display_name", &input.display_name)?;
         validate_route_credential_status(&input.status)?;
         validate_route_priority(input.route_priority)?;
@@ -451,8 +466,8 @@ impl RouteCredentialService {
             })?;
         }
         let mut input = input;
+        let current = RouteCredentialRepository::get(pool, &id).await?;
         if let Some(provider) = input.provider.as_deref() {
-            let current = RouteCredentialRepository::get(pool, &id).await?;
             let normalized = provider.trim().to_ascii_lowercase();
             if current.kind == "official" {
                 if normalized != current.provider {
@@ -464,16 +479,10 @@ impl RouteCredentialService {
                         recoverable: true,
                     });
                 }
-            } else if AccountProvider::parse_api(&normalized).is_none() {
-                return Err(AppError::Validation {
-                    code: "validation.account_provider",
-                    message: "API provider must be custom, openrouter, packycode, or agentrouter"
-                        .to_string(),
-                    details: None,
-                    recoverable: true,
-                });
+                input.provider = Some(normalized);
+            } else {
+                input.provider = Some(validate_api_choice(catalog, provider, Some(&current.provider))?);
             }
-            input.provider = Some(normalized);
         }
         // 模态账号禁 fallback 也覆盖**更新**路径：前端编辑抽屉保存的是整个
         // `config_json`，不在这里拦就绕过了创建时的那道关。
@@ -492,7 +501,11 @@ impl RouteCredentialService {
                 .await?
                 .secret_payload_json;
         }
-        let updated = RouteCredentialRepository::update(pool, &id, &input).await?;
+        provider_account::prepare_update(&mut input, &current, draft.as_ref(), catalog)?;
+        // The snapshot and provider options restored by prepare_update must
+        // still belong to the same row revision when the editor commits.
+        let expected = (current.kind == "api" || draft.is_some()).then_some(&current);
+        let updated = RouteCredentialRepository::update_checked(pool, &id, &input, expected).await?;
         if let Ok(platform) = RouteCredentialRepository::platform_of(pool, &id).await {
             best_effort_sync(pool, &platform).await;
         }
@@ -570,6 +583,11 @@ impl RouteCredentialService {
                 source.config_json.clone(),
                 source.preview_json.clone(),
             )
+        };
+        let config_json = if source.kind == "api" {
+            provider_account::copy_config(&config_json, cross_platform)
+        } else {
+            config_json
         };
         let display_name = duplicated_display_name(&source.display_name);
         let created = RouteCredentialRepository::create_with_routing_settings(
@@ -1295,9 +1313,8 @@ fn is_anthropic_interface_format(value: &str) -> bool {
 
 /// Turns the create form's provider name into a balance query config.
 ///
-/// Only the two zero-config providers are accepted here: `custom` needs an
-/// endpoint and a value path, and there is nowhere to enter those while the
-/// account is still being created.
+/// The legacy scalar accepts the three panel protocols. Custom's complete
+/// settings are accepted through the reviewed provider draft, not this field.
 fn parse_relay_balance_provider(
     value: Option<&str>,
 ) -> Result<Option<RelayBalanceConfig>, AppError> {
@@ -1307,10 +1324,10 @@ fn parse_relay_balance_provider(
     if value.eq_ignore_ascii_case("none") {
         return Ok(None);
     }
-    let provider = serde_json::from_value::<RelayBalanceProvider>(json!(value)).map_err(|_| {
+    let provider = RelayBalanceProvider::parse(value).ok_or_else(|| {
         AppError::Validation {
             code: "validation.relay_balance_provider",
-            message: "relay_balance_provider must be new_api, sub2api or none".to_string(),
+            message: "relay_balance_provider must be new_api, sub2api, ai-switch-saas or none".to_string(),
             details: Some(value.to_string()),
             recoverable: true,
         }
