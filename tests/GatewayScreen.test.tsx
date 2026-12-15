@@ -139,10 +139,13 @@ describe("GatewayScreen", () => {
     expect(await screen.findByText("acct-1 · openai")).toBeInTheDocument();
   });
 
-  it("disables model testing while the gateway is stopped", async () => {
-    vi.mocked(getRouteProxyStatus).mockResolvedValue({ ...runningStatus, running: false });
+  it("lists models without enabling the connectivity test while the gateway is stopped", async () => {
+    vi.mocked(getRouteProxyStatus).mockResolvedValue({ running: false, bind_host: "127.0.0.1" });
     renderGateway();
-    expect(await screen.findByRole("button", { name: "模型测试" })).toBeDisabled();
+    expect(await screen.findByText("gpt-5")).toBeInTheDocument();
+    expect(fetchRouteProxyModels).toHaveBeenCalledWith("codex");
+    expect(getRouteProxyKey).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "模型测试" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "启动 AI 服务" })).toBeInTheDocument();
   });
 

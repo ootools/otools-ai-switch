@@ -1,4 +1,4 @@
-﻿pub use crate::services::official_quota::{apply_official_quota_snapshot, OfficialQuotaSnapshot};
+pub use crate::services::official_quota::{apply_official_quota_snapshot, OfficialQuotaSnapshot};
 use crate::adapters::route_config::TargetAdapterRegistry;
 use crate::database::repositories::route_credential_model_repository::RouteCredentialModelRepository;
 use crate::database::repositories::route_credential_repository::RouteCredentialRepository;
@@ -752,6 +752,14 @@ pub(crate) fn build_proxy_state(
 }
 
 impl RouteProxyService {
+    pub(crate) async fn list_catalog(pool: &SqlitePool, platform: &str) -> Result<Vec<Value>, AppError> {
+        let platform = PlatformId::parse(platform)?;
+        let rule = PlatformCapabilityService::require(platform, PlatformOperation::GenericApiRouting)?;
+        let platform = platform.as_str();
+        let (credentials, mode, baseline) = load_model_catalog(pool, platform, &rule, None).await?;
+        Ok(model_catalog_rows(platform, &credentials, mode, baseline.as_deref()))
+    }
+
     pub async fn get_or_create_platform_key(
         pool: &SqlitePool,
         platform: &str,
@@ -1434,24 +1442,10 @@ async fn forward_request_in_generation(
             )
                 .into_response());
         }
-        let candidates = load_request_candidates(state, &platform)
+        let allowed = state.access_scope.as_ref().and_then(|scope| scope.credential_ids.as_ref());
+        let (credentials, mode, baseline_models) = load_model_catalog(pool, &platform, &routing_rule, allowed)
             .await
             .map_err(|err| err.to_string())?;
-        let candidates = filter_candidates_for_rule(candidates, &routing_rule);
-        let candidates = restrict_candidates(state, candidates);
-        let credentials = partition_by_cooldown(candidates, &HashMap::new(), Utc::now());
-        let mode = RoutePoolRepository::model_mode(pool, &platform)
-            .await
-            .map_err(|err| err.to_string())?;
-        let baseline_models = if platform.eq_ignore_ascii_case("codex") {
-            Some(
-                RoutePoolRepository::baseline_models(pool, &platform)
-                    .await
-                    .map_err(|err| err.to_string())?,
-            )
-        } else {
-            None
-        };
         return Ok(json_models_list_response_with_baseline(
             &platform,
             &credentials,
@@ -6797,6 +6791,10 @@ pub(crate) fn split_route_proxy_client_key(key: &str) -> (&str, Option<&'static 
     if head.is_empty() {
         return (key, None);
     }
+    // Cursor uses manual setup, not a config writer. The caller still validates the base key.
+    if tail == "cursor" {
+        return (head, Some("cursor"));
+    }
     // `client_keys` returns `&'static str` borrowed from each adapter's own
     // string literal, so a match maps straight back to the static lifetime.
     let registry = TargetAdapterRegistry::new();
@@ -7007,6 +7005,24 @@ pub async fn load_pool_candidates(
     platform: &str,
 ) -> Result<Vec<PoolCandidate>, AppError> {
     load_scoped_candidates(pool, platform, None).await
+}
+
+async fn load_model_catalog(
+    pool: &SqlitePool,
+    platform: &str,
+    rule: &CapabilityRule,
+    allowed: Option<&HashSet<String>>,
+) -> Result<(Vec<SelectedCredential>, PoolModelMode, Option<Vec<String>>), AppError> {
+    let candidates = load_scoped_candidates(pool, platform, allowed).await?;
+    let candidates = filter_candidates_for_rule(candidates, rule);
+    let credentials = partition_by_cooldown(candidates, &HashMap::new(), Utc::now());
+    let mode = RoutePoolRepository::model_mode(pool, platform).await?;
+    let baseline = if platform.eq_ignore_ascii_case("codex") {
+        Some(RoutePoolRepository::baseline_models(pool, platform).await?)
+    } else {
+        None
+    };
+    Ok((credentials, mode, baseline))
 }
 
 async fn load_request_candidates(
@@ -10274,6 +10290,15 @@ fn build_models_list_payload_with_baseline(
     mode: PoolModelMode,
     baseline_models: Option<&[String]>,
 ) -> Value {
+    json!({"object": "list", "data": model_catalog_rows(platform, credentials, mode, baseline_models)})
+}
+
+fn model_catalog_rows(
+    platform: &str,
+    credentials: &[SelectedCredential],
+    mode: PoolModelMode,
+    baseline_models: Option<&[String]>,
+) -> Vec<Value> {
     let created = Utc::now().timestamp();
     let declared = declared_capabilities_by_model(credentials);
     let inputs = credentials
@@ -10287,7 +10312,7 @@ fn build_models_list_payload_with_baseline(
         })
         .collect::<Vec<_>>();
     let members = catalog_members(&inputs);
-    let data: Vec<Value> = advertised_model_catalog_entries_with_baseline_and_capability(
+    advertised_model_catalog_entries_with_baseline_and_capability(
         platform,
         &members,
         mode,
@@ -10338,12 +10363,7 @@ fn build_models_list_payload_with_baseline(
         }
         model
     })
-    .collect();
-
-    json!({
-        "object": "list",
-        "data": data,
-    })
+    .collect()
 }
 
 fn build_route_models_list_payload(
@@ -19846,6 +19866,21 @@ data: [DONE]\n\n";
             .await
             .expect("cached resolve");
         assert_eq!(cached, PlatformId::Hermes);
+    }
+
+    #[tokio::test]
+    async fn cursor_attribution_requires_a_valid_base_key() {
+        use crate::database::repositories::route_proxy_key_repository::RouteProxyKeyRepository;
+        let pool = crate::database::create_memory_pool().await.unwrap();
+        crate::database::run_migrations(&pool).await.unwrap();
+        RouteProxyKeyRepository::ensure_platform_key(&pool, "codex", "local-fixture-key").await.unwrap();
+        let state = build_proxy_state(pool, &RouteProxyRuntimeState::default());
+        for (key, identity) in [("local-fixture-key", None), ("local-fixture-key.cursor", Some("cursor")), ("local-fixture-key.codex", Some("codex"))] {
+            assert_eq!(resolve_platform_with_client(&state, Some(key)).await.unwrap(), (PlatformId::Codex, identity));
+        }
+        for key in ["invalid-base.cursor", "local-fixture-key.unknown", "local-fixture-key.codex.cursor"] {
+            assert_eq!(resolve_platform_with_client(&state, Some(key)).await.unwrap_err().code(), "route_proxy.key_invalid");
+        }
     }
 
     #[tokio::test]

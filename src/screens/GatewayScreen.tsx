@@ -95,6 +95,7 @@ export function GatewayScreen() {
   const keyQuery = useQuery({
     queryKey: ["gateway-api-key"],
     queryFn: () => getRouteProxyKey(PLATFORM),
+    enabled: statusQuery.data?.running === true,
   });
   const startMutation = useMutation({
     mutationFn: startRouteProxy,

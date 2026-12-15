@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ClientSetupScreen } from "../src/screens/ClientSetupScreen";
 import { createQueryClient } from "../src/lib/query/queryClient";
+import { fetchRouteProxyModels } from "../src/lib/routeProxyModels";
 import type {
   AppSettingsView,
   ClaudeSlotPlan,
@@ -34,6 +35,8 @@ vi.mock("../src/lib/api/client", () => ({
   rollbackConfigSnapshot: vi.fn(),
   restoreNativeConfig: vi.fn(),
 }));
+
+vi.mock("../src/lib/routeProxyModels", () => ({ fetchRouteProxyModels: vi.fn(async () => []) }));
 
 vi.mock("../src/lib/transport", () => ({
   getTransport: () => ({ subscribe: vi.fn() }),
@@ -552,9 +555,8 @@ describe("ClientSetupScreen", () => {
   it("offers Cursor as a manual IDE setup without treating it as configured", async () => {
     const user = userEvent.setup();
     const writeText = stubClipboard();
-    vi.mocked(listRouteProxyModels).mockResolvedValue([
-      { id: "cursor-catalog-model" },
-    ] as never);
+    vi.mocked(listRouteProxyModels).mockResolvedValueOnce([{ id: "config-only-model" }]);
+    vi.mocked(fetchRouteProxyModels).mockResolvedValueOnce([{ id: "codex/cursor-model" }]);
     setup();
 
     expect(await screen.findByText("Cursor IDE（手动配置）")).toBeInTheDocument();
@@ -563,17 +565,22 @@ describe("ClientSetupScreen", () => {
     expect(screen.getByText(/远程 Cursor/)).toBeInTheDocument();
     const cursorSection = screen.getByText("Cursor IDE（手动配置）").closest("section");
     expect(cursorSection).not.toBeNull();
-    await within(cursorSection!).findByRole("option", { name: "cursor-catalog-model" });
-    expect(listRouteProxyModels).toHaveBeenCalledWith("codex");
+    await within(cursorSection!).findByRole("option", { name: "codex/cursor-model" });
+    expect(within(cursorSection!).queryByRole("option", { name: "config-only-model" })).not.toBeInTheDocument();
+    const codexPicker = await screen.findByRole("combobox", { name: "Codex 默认模型" });
+    expect(await within(codexPicker).findByRole("option", { name: "config-only-model" })).toBeInTheDocument();
     expect(within(cursorSection!).getByRole("combobox", { name: "Cursor 模型" })).toHaveValue(
-      "cursor-catalog-model",
+      "codex/cursor-model",
     );
     await waitFor(() =>
-      expect(screen.getByLabelText("Cursor API Key")).toHaveValue("sk-ai-switch-codex-key"),
+      expect(screen.getByLabelText("Cursor API Key")).toHaveValue("sk-ai-switch-codex-key.cursor"),
     );
 
     await user.click(screen.getByRole("button", { name: "复制 Cursor Base URL" }));
     expect(writeText).toHaveBeenLastCalledWith("http://127.0.0.1:43111/v1");
+    await user.click(screen.getByRole("button", { name: "复制 Cursor API Key" }));
+    expect(writeText).toHaveBeenLastCalledWith("sk-ai-switch-codex-key.cursor");
+    expect(writeRouteProxyConfigs).not.toHaveBeenCalled();
   });
 
   it("renders the agent list as one row per client", async () => {

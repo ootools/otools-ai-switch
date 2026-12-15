@@ -1,22 +1,38 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { invoke } from "@tauri-apps/api/core";
 import { fetchRouteProxyModels } from "../src/lib/routeProxyModels";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+const host = vi.hoisted(() => ({ call: vi.fn() }));
+vi.mock("../src/lib/transport", () => ({ getTransport: () => host }));
 
-describe("host proxy model list", () => {
-  beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+  host.call.mockReset();
+});
 
-  it("reads the host catalog without a browser request to loopback", async () => {
-    const models = [{ id: "gpt-6-astra", owned_by: "ai-switch", context_window: 1050000 }];
-    vi.mocked(invoke).mockResolvedValue(models);
-    await expect(fetchRouteProxyModels("codex")).resolves.toEqual(models);
-    expect(invoke).toHaveBeenCalledWith("list_route_proxy_models", { platform: "codex" });
+describe("route proxy model catalog", () => {
+  it("reads model metadata through the management transport without using the listener", async () => {
+    const models = [{
+      id: "account/model",
+      owned_by: "ai-switch",
+      context_window: 400_000,
+      supported_reasoning_levels: [{ effort: "high" }],
+      default_reasoning_level: "high",
+    }];
+    host.call.mockResolvedValue(models);
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      await expect(fetchRouteProxyModels("codex")).resolves.toEqual(models);
+      expect(host.call).toHaveBeenCalledTimes(1);
+      expect(host.call).toHaveBeenCalledWith("list_route_proxy_catalog", { platform: "codex" });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
-  it("reports a stopped listener without requesting an API key from the browser", async () => {
-    vi.mocked(invoke).mockRejectedValue({ code: "proxy.not_running", message: "Start the AI proxy first" });
-    await expect(fetchRouteProxyModels("gemini")).rejects.toMatchObject({ code: "proxy.not_running", message: "Start the AI proxy first" });
-    expect(invoke).toHaveBeenCalledTimes(1);
+  it("surfaces an invalid platform rather than falling back to the gateway", async () => {
+    host.call.mockRejectedValue({ code: "platform.unknown", message: "Platform is not recognized" });
+    await expect(fetchRouteProxyModels("invalid-pool")).rejects.toMatchObject({ code: "platform.unknown" });
+    expect(host.call).toHaveBeenCalledTimes(1);
+    expect(host.call).toHaveBeenCalledWith("list_route_proxy_catalog", { platform: "invalid-pool" });
   });
 });

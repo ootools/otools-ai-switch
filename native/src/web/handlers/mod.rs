@@ -157,6 +157,10 @@ pub async fn dispatch_command(
             open_certificate_directory(&state.paths.route_proxy_https_dir).await?;
             to_value(())
         }
+        "list_route_proxy_catalog" => {
+            let platform = required_string_arg(&args, "platform")?;
+            to_value(RouteProxyService::list_catalog(&state.pool, &platform).await.map_err(to_error)?)
+        }
         "list_route_proxy_models" => {
             let platform = required_string_arg(&args, "platform")?;
             list_route_proxy_models(&state, &platform).await
@@ -2309,6 +2313,37 @@ mod tests {
         .await
         .unwrap_err();
         assert_ne!(invalid.code, "web.command_unknown");
+    }
+
+    #[tokio::test]
+    async fn management_catalog_reads_models_with_metadata_without_a_listener_or_key() {
+        let fixture = test_state().await;
+        let credential = dispatch_command(fixture.state.clone(), "create_api_route_credential", json!({"input": {
+            "platform": "codex", "display_name": "Catalog-fixture", "api_key": "fixture-key",
+            "base_url": "https://example.invalid/v1", "interface_format": "openai",
+            "model_mappings_json": "[{\"from\":\"catalog-fixture\",\"to\":\"gpt-5.5\",\"context_window\":400000,\"reasoning_levels\":[\"xhigh\",\"max\"]}]"
+        }})).await.unwrap();
+        dispatch_command(fixture.state.clone(), "set_route_pool_members", json!({"input": {
+            "platform": "codex", "account_ids": [credential["id"]]
+        }})).await.unwrap();
+        for (mode, id) in [("aggregate", "catalog-fixture"), ("precise", "Catalog-fixture/catalog-fixture")] {
+            dispatch_command(fixture.state.clone(), "set_route_pool_model_mode", json!({"input": {
+                "platform": "codex", "mode": mode
+            }})).await.unwrap();
+            let models = dispatch_command(fixture.state.clone(), "list_route_proxy_catalog", json!({"platform":"codex"}))
+                .await.expect("management catalog");
+            let model = models.as_array().unwrap().iter().find(|model| model["id"] == id)
+                .unwrap_or_else(|| panic!("{mode} model ID {id} is missing: {models}"));
+            assert_eq!(model["context_window"], 400000);
+            assert_eq!(model["default_reasoning_level"], "max");
+            assert_eq!(model["supported_reasoning_levels"][0]["effort"], "xhigh");
+            assert!(!model.to_string().contains("fixture-key"));
+        }
+        assert!(!RouteProxyService::status(&fixture.state.route_proxy).await.running);
+        assert!(crate::database::repositories::route_proxy_key_repository::RouteProxyKeyRepository::list_all(&fixture.state.pool).await.unwrap().is_empty());
+        let invalid = dispatch_command(fixture.state, "list_route_proxy_catalog", json!({"platform":"invalid-pool"}))
+            .await.unwrap_err();
+        assert_eq!(invalid.code, "platform.unknown");
     }
 
     #[tokio::test]

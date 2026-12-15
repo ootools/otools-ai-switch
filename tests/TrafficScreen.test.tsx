@@ -115,6 +115,13 @@ describe("TrafficScreen", () => {
     expect(container.querySelectorAll(".traffic-flow-muted")).toHaveLength(0);
   });
 
+  it("shows an attributed Cursor request in the live traffic graph", async () => {
+    vi.mocked(getRouteProxyActiveAttempts).mockResolvedValue(snap(1, [{ ...attempt, client_key: "cursor" }]));
+    const { container } = mount();
+    expect(await screen.findByRole("button", { name: "Cursor IDE" })).toBeInTheDocument();
+    await waitFor(() => expect(container.querySelector("[data-active-pair='cursor:account-6']")).toBeInTheDocument());
+  });
+
   it("moves the legacy-key explanation into an accessible help dialog", async () => {
     mount();
     await screen.findByText("WorkBuddy");

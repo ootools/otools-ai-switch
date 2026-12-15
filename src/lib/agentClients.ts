@@ -14,6 +14,7 @@ const CLIENTS: Record<string, AgentClientInfo> = {
   gemini_cli: { label: "Gemini CLI", color: "#4285f4", platform: "gemini" },
   gemini: { label: "Gemini", color: "#4285f4", platform: "gemini" },
   grok: { label: "Grok", color: "#475569", platform: "grok" },
+  cursor: { label: "Cursor IDE", color: "#111827" },
   opencode: { label: "OpenCode", color: "#a855f7", platform: "opencode" },
   openclaw: { label: "OpenClaw", color: "#ef4444", platform: "openclaw" },
   hermes: { label: "Hermes Agent", color: "#d69e35", platform: "hermes" },

@@ -246,7 +246,7 @@ describe("RequestLogPanel", () => {
       expect(within(select).getByRole("option", { name: label })).toBeInTheDocument();
     }
 
-    await userEvent.selectOptions(select, "gemini_cli");
+    await userEvent.selectOptions(select, within(select).getByRole("option", { name: "Cursor IDE" }));
 
     await waitFor(() =>
       expect(getUsageOverview).toHaveBeenLastCalledWith(
@@ -255,12 +255,12 @@ describe("RequestLogPanel", () => {
         20,
         null,
         false,
-        "gemini_cli",
+        "cursor",
         null,
       ),
     );
 
-    expect(select).toHaveValue("gemini_cli");
+    expect(select).toHaveValue("cursor");
   });
 
   it("filters by account from a default-all dropdown and keeps the other accounts listed", async () => {
