@@ -1,0 +1,2258 @@
+{
+  "version": 1,
+  "localRole": "plugin",
+  "coverage": {
+    "standalone": {
+      "directories": [
+        "src/app",
+        "src/host",
+        "src/imagegen",
+        "tests/app",
+        "scripts/shared-core",
+        "src-tauri/src/services/core_runtime"
+      ],
+      "files": [
+        "src-tauri/src/app_state.rs",
+        "src-tauri/src/core/usage_history.rs",
+        "src-tauri/src/core_runtime_host.rs",
+        "src-tauri/src/database/repositories/route_group_migration.rs",
+        "src-tauri/src/desktop.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/models/platform.rs",
+        "src-tauri/src/models/route_credential_transfer.rs",
+        "src-tauri/src/paths.rs",
+        "src-tauri/src/server.rs",
+        "src-tauri/src/services/pii_model/runtime.rs",
+        "src-tauri/src/services/proxy_service.rs",
+        "src-tauri/src/services/route_credential_transfer_codec.rs",
+        "src-tauri/src/services/route_protocol_bridge/common.rs",
+        "src-tauri/src/services/route_proxy_service.rs",
+        "src-tauri/src/services/usage_response_body_cleanup_service.rs",
+        "src-tauri/src/services/usage_response_id_backfill_service.rs",
+        "src-tauri/src/web/event_bridge.rs",
+        "src/App.tsx",
+        "src/ApplicationEntry.tsx",
+        "src/components/PipelineFlowEditor.tsx",
+        "src/components/accounts/CursorManualSetup.tsx",
+        "src/components/accounts/ModelPricingDialog.tsx",
+        "src/components/accounts/RequestLogPanel.tsx",
+        "src/components/accounts/SupplierFilterMenu.tsx",
+        "src/components/accounts/SupplierFilterSelect.tsx",
+        "src/components/brand/AgentBrandMark.tsx",
+        "src/components/layout/AppLayout.tsx",
+        "src/components/settings/PiiModelSettings.tsx",
+        "src/components/ui/ErrorBoundary.tsx",
+        "src/lib/accountModalities.ts",
+        "src/lib/agentClients.ts",
+        "src/lib/api/client.ts",
+        "src/lib/api/settingsUpdates.ts",
+        "src/lib/appVersion.ts",
+        "src/lib/modelPricing.ts",
+        "src/lib/nativeUi.ts",
+        "src/lib/openExternal.ts",
+        "src/lib/routePoolGroupLabel.ts",
+        "src/lib/routeProxyEndpoint.ts",
+        "src/lib/routeProxyModels.ts",
+        "src/lib/transport/detect.ts",
+        "src/lib/transport/index.ts",
+        "src/lib/transport/releaseSubscription.ts",
+        "src/lib/transport/tauri-transport.ts",
+        "src/lib/transport/types.ts",
+        "src/lib/transport/web-transport.ts",
+        "src/main.tsx",
+        "src/saas/contributions.tsx",
+        "src/screens/AboutScreen.tsx",
+        "src/screens/AccountsScreen.tsx",
+        "src/screens/BatchesScreen.tsx",
+        "src/screens/ClientSetupScreen.tsx",
+        "src/screens/CodexChannelsScreen.tsx",
+        "src/screens/CryptoToolsScreen.tsx",
+        "src/screens/DashboardScreen.tsx",
+        "src/screens/GatewayScreen.tsx",
+        "src/screens/ImportsScreen.tsx",
+        "src/screens/InsightsScreen.tsx",
+        "src/screens/McpScreen.tsx",
+        "src/screens/OcrScreen.tsx",
+        "src/screens/OperationLogScreen.tsx",
+        "src/screens/RequestLogScreen.tsx",
+        "src/screens/SessionsScreen.tsx",
+        "src/screens/SettingsScreen.tsx",
+        "src/screens/SkillsScreen.tsx",
+        "src/screens/TargetsScreen.tsx",
+        "src/screens/TrafficScreen.css",
+        "src/screens/TrafficScreen.tsx",
+        "src/screens/UpdatesScreen.tsx",
+        "src/screens/VibeScreen.tsx",
+        "tests/ErrorBoundary.test.tsx",
+        "tests/ImageGenerationScreen.test.tsx",
+        "tests/lib/accountModalities.test.ts",
+        "tests/modelPricing.test.ts",
+        "tests/routeProxyModels.test.ts",
+        "src/lib/officialQuota.ts"
+      ]
+    },
+    "plugin": {
+      "directories": [
+        "src/app",
+        "src/host",
+        "src/imagegen",
+        "tests/app",
+        "scripts/shared-core",
+        "native/src/services/core_runtime"
+      ],
+      "files": [
+        "native/src/app_state.rs",
+        "native/src/core/usage_history.rs",
+        "native/src/core_runtime_host.rs",
+        "native/src/database/repositories/route_group_migration.rs",
+        "native/src/lib.rs",
+        "native/src/models/platform.rs",
+        "native/src/models/route_credential_transfer.rs",
+        "native/src/paths.rs",
+        "native/src/runtime.rs",
+        "native/src/services/pii_model/runtime.rs",
+        "native/src/services/proxy_service.rs",
+        "native/src/services/route_credential_transfer_codec.rs",
+        "native/src/services/route_protocol_bridge/common.rs",
+        "native/src/services/route_proxy_service.rs",
+        "native/src/services/usage_response_body_cleanup_service.rs",
+        "native/src/services/usage_response_id_backfill_service.rs",
+        "native/src/web/event_bridge.rs",
+        "src/App.tsx",
+        "src/ApplicationEntry.tsx",
+        "src/components/PipelineFlowEditor.tsx",
+        "src/components/accounts/CursorManualSetup.tsx",
+        "src/components/accounts/ModelPricingDialog.tsx",
+        "src/components/accounts/RequestLogPanel.tsx",
+        "src/components/accounts/SupplierFilterMenu.tsx",
+        "src/components/accounts/SupplierFilterSelect.tsx",
+        "src/components/brand/AgentBrandMark.tsx",
+        "src/components/layout/AppLayout.tsx",
+        "src/components/settings/PiiModelSettings.tsx",
+        "src/components/ui/ErrorBoundary.tsx",
+        "src/lib/accountModalities.ts",
+        "src/lib/agentClients.ts",
+        "src/lib/api/client.ts",
+        "src/lib/api/settingsUpdates.ts",
+        "src/lib/appVersion.ts",
+        "src/lib/modelPricing.ts",
+        "src/lib/nativeUi.ts",
+        "src/lib/openExternal.ts",
+        "src/lib/routePoolGroupLabel.ts",
+        "src/lib/routeProxyEndpoint.ts",
+        "src/lib/routeProxyModels.ts",
+        "src/lib/transport/index.ts",
+        "src/lib/transport/releaseSubscription.ts",
+        "src/lib/transport/types.ts",
+        "src/main.tsx",
+        "src/screens/AboutScreen.tsx",
+        "src/screens/AccountsScreen.tsx",
+        "src/screens/BatchesScreen.tsx",
+        "src/screens/ClientSetupScreen.tsx",
+        "src/screens/CodexChannelsScreen.tsx",
+        "src/screens/CryptoToolsScreen.tsx",
+        "src/screens/DashboardScreen.tsx",
+        "src/screens/GatewayScreen.tsx",
+        "src/screens/ImportsScreen.tsx",
+        "src/screens/InsightsScreen.tsx",
+        "src/screens/McpScreen.tsx",
+        "src/screens/OcrScreen.tsx",
+        "src/screens/OperationLogScreen.tsx",
+        "src/screens/RequestLogScreen.tsx",
+        "src/screens/SessionsScreen.tsx",
+        "src/screens/SettingsScreen.tsx",
+        "src/screens/SkillsScreen.tsx",
+        "src/screens/TargetsScreen.tsx",
+        "src/screens/TrafficScreen.css",
+        "src/screens/TrafficScreen.tsx",
+        "tests/ErrorBoundary.test.tsx",
+        "tests/ImageGenerationScreen.test.tsx",
+        "tests/lib/accountModalities.test.ts",
+        "tests/modelPricing.test.ts",
+        "tests/routeProxyModels.test.ts",
+        "src/lib/officialQuota.ts"
+      ]
+    }
+  },
+  "entries": [
+    {
+      "id": "host-rust/app-state",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src-tauri/src/app_state.rs",
+        "plugin": "native/src/app_state.rs"
+      },
+      "reason": "宿主状态、监听器和终端字段不一样。",
+      "contract": "各自聚合运行时资源，不进入公共 runtime。",
+      "tests": [
+        "standalone:src-tauri/src/core_runtime_host_tests.rs",
+        "plugin:native/src/runtime_tests.rs"
+      ]
+    },
+    {
+      "id": "host-rust/core-runtime",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src-tauri/src/core_runtime_host.rs",
+        "plugin": "native/src/core_runtime_host.rs"
+      },
+      "reason": "桌面、服务端和插件各自安排启动副作用及关闭顺序。",
+      "contract": "向公共 runtime 传入准备阶段和事件绑定。",
+      "tests": [
+        "standalone:src-tauri/src/core_runtime_host_tests.rs",
+        "plugin:native/src/runtime_tests.rs"
+      ]
+    },
+    {
+      "id": "host-rust/desktop",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src-tauri/src/desktop.rs",
+        "plugin": null
+      },
+      "reason": "独立版管理 Tauri 桌面窗口。",
+      "contract": "创建桌面宿主并处理退出。",
+      "tests": [
+        "standalone:src-tauri/src/core_runtime_host_tests.rs"
+      ]
+    },
+    {
+      "id": "host-rust/event-emitter",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src-tauri/src/web/event_bridge.rs",
+        "plugin": "native/src/web/event_bridge.rs"
+      },
+      "reason": "独立版可发 Tauri/Web 事件，插件通过宿主轮询桥接。",
+      "contract": "提供共同 EventEmitter 调用签名。",
+      "tests": [
+        "standalone:src-tauri/src/core_runtime_host_tests.rs",
+        "plugin:native/src/runtime_tests.rs"
+      ]
+    },
+    {
+      "id": "host-rust/lib",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src-tauri/src/lib.rs",
+        "plugin": "native/src/lib.rs"
+      },
+      "reason": "独立版入口和插件 native ABI 由各自 crate 组装。",
+      "contract": "导出对应宿主入口。",
+      "tests": [
+        "standalone:src-tauri/src/core_runtime_host_tests.rs",
+        "plugin:native/src/runtime_tests.rs"
+      ]
+    },
+    {
+      "id": "host-rust/paths",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src-tauri/src/paths.rs",
+        "plugin": "native/src/paths.rs"
+      },
+      "reason": "配置、模型资源和数据库落盘路径由宿主管理。",
+      "contract": "提供给核心消费的路径集合。",
+      "tests": [
+        "standalone:src-tauri/src/core_runtime_host_tests.rs",
+        "plugin:native/src/runtime_tests.rs"
+      ]
+    },
+    {
+      "id": "host-rust/proxy-environment",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src-tauri/src/services/proxy_service.rs",
+        "plugin": "native/src/services/proxy_service.rs"
+      },
+      "reason": "独立进程与插件在宿主进程内的代理作用域不同。",
+      "contract": "准备出站代理，插件不得修改宿主环境。",
+      "tests": [
+        "standalone:src-tauri/src/core_runtime_host_tests.rs",
+        "plugin:native/src/runtime_tests.rs"
+      ]
+    },
+    {
+      "id": "host-rust/route-proxy",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src-tauri/src/services/route_proxy_service.rs",
+        "plugin": "native/src/services/route_proxy_service.rs"
+      },
+      "reason": "监听、鉴权、宿主生命周期及路由业务目前存在差异。",
+      "contract": "公共 runtime 只消费已有运行状态接口；只读模型目录和 Cursor 归因行为经两端回归验证，不强制一致整个实现。",
+      "tests": [
+        "standalone:src-tauri/src/core_runtime_host_tests.rs",
+        "plugin:native/src/runtime_tests.rs",
+        "standalone:src-tauri/src/services/route_proxy_service.rs",
+        "standalone:src-tauri/src/web/handlers/mod.rs",
+        "standalone:src-tauri/src/web/router.rs",
+        "plugin:native/src/services/route_proxy_service.rs",
+        "plugin:native/src/web/handlers/mod.rs"
+      ]
+    },
+    {
+      "id": "host-rust/runtime",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": null,
+        "plugin": "native/src/runtime.rs"
+      },
+      "reason": "插件负责面板之外的 native 服务和可等待卸载。",
+      "contract": "创建、停止并释放插件自己的运行时。",
+      "tests": [
+        "plugin:native/src/runtime_tests.rs"
+      ]
+    },
+    {
+      "id": "host-rust/server",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src-tauri/src/server.rs",
+        "plugin": null
+      },
+      "reason": "独立版提供无窗口服务器。",
+      "contract": "组装并管理独立服务端。",
+      "tests": [
+        "standalone:src-tauri/src/core_runtime_host_tests.rs"
+      ]
+    },
+    {
+      "id": "host/app",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/App.tsx",
+        "plugin": "src/App.tsx"
+      },
+      "reason": "页面入口绑定各自 HostApp，即便重导出文本相同。",
+      "contract": "导出 App 和焦点跳转类型。",
+      "tests": [
+        "standalone:tests/host/HostApp.test.tsx",
+        "plugin:tests/host/HostApp.test.tsx"
+      ]
+    },
+    {
+      "id": "host/application-entry",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/ApplicationEntry.tsx",
+        "plugin": "src/ApplicationEntry.tsx"
+      },
+      "reason": "独立版区分 Web 鉴权入口；插件在宿主面板内进入应用。",
+      "contract": "以宿主所需的入口挂载应用。",
+      "tests": [
+        "standalone:tests/ApplicationEntry.test.tsx",
+        "plugin:tests/PanelLifecycle.test.ts"
+      ]
+    },
+    {
+      "id": "host/application-root",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/host/ApplicationRoot.tsx",
+        "plugin": null
+      },
+      "reason": "独立版持有桌面根异常与文档就绪接线。",
+      "contract": "包住独立版入口并接入宿主诊断。",
+      "tests": [
+        "standalone:tests/host/ApplicationRoot.test.tsx"
+      ]
+    },
+    {
+      "id": "host/client-api",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/lib/api/client.ts",
+        "plugin": "src/lib/api/client.ts"
+      },
+      "reason": "不同宿主暴露的命令集合与扩展字段不同。",
+      "contract": "给共享页面提供带类型的管理命令入口。",
+      "tests": [
+        "standalone:tests/transport/command-contract.test.ts",
+        "plugin:tests/transport/otools-transport.test.ts"
+      ]
+    },
+    {
+      "id": "host/desktop-ui",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/host/desktopUi.ts",
+        "plugin": null
+      },
+      "reason": "独立桌面才有 WebView2 恢复宿主。",
+      "contract": "对接桌面就绪与错误诊断命令。",
+      "tests": [
+        "standalone:tests/host/desktopUi.test.ts"
+      ]
+    },
+    {
+      "id": "host/general-settings",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/host/GeneralSettings.tsx",
+        "plugin": null
+      },
+      "reason": "独立版有额外原生设置。",
+      "contract": "把原生设置供给通用槽位。",
+      "tests": [
+        "standalone:tests/SettingsScreen.test.tsx"
+      ]
+    },
+    {
+      "id": "host/host-app",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/host/HostApp.tsx",
+        "plugin": "src/host/HostApp.tsx"
+      },
+      "reason": "鉴权、桌面故障诊断、SaaS/更新/Vibe 只在独立版组装。",
+      "contract": "以页面贡献配置公共 AppShell。",
+      "tests": [
+        "standalone:tests/host/HostApp.test.tsx",
+        "plugin:tests/host/HostApp.test.tsx"
+      ]
+    },
+    {
+      "id": "host/host-navigation",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/host/navigation.tsx",
+        "plugin": "src/host/navigation.tsx"
+      },
+      "reason": "导航贡献与可见性按宿主生成。",
+      "contract": "输出公共导航描述符。",
+      "tests": [
+        "standalone:tests/AppLayout.test.tsx",
+        "plugin:tests/AppLayout.test.tsx"
+      ]
+    },
+    {
+      "id": "host/host-settings",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/host/settings.tsx",
+        "plugin": "src/host/settings.tsx"
+      },
+      "reason": "宿主设置项各自注入，不强制复制。",
+      "contract": "输出公共设置插槽贡献。",
+      "tests": [
+        "standalone:tests/SettingsScreen.test.tsx",
+        "plugin:tests/SettingsScreen.test.tsx"
+      ]
+    },
+    {
+      "id": "host/layout",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/components/layout/AppLayout.tsx",
+        "plugin": "src/components/layout/AppLayout.tsx"
+      },
+      "reason": "两边采用同类导航布局，但宿主扩展和可见性不同。",
+      "contract": "渲染宿主导航和页面容器。",
+      "tests": [
+        "standalone:tests/AppLayout.test.tsx",
+        "plugin:tests/AppLayout.test.tsx"
+      ]
+    },
+    {
+      "id": "host/main",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/main.tsx",
+        "plugin": "src/main.tsx"
+      },
+      "reason": "独立版桌面启动与插件面板关闭/ack 生命周期不同。",
+      "contract": "负责 React 根挂载与宿主退场。",
+      "tests": [
+        "standalone:tests/ApplicationEntry.test.tsx",
+        "plugin:tests/PanelLifecycle.test.ts"
+      ]
+    },
+    {
+      "id": "host/native-ui",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/lib/nativeUi.ts",
+        "plugin": "src/lib/nativeUi.ts"
+      },
+      "reason": "插件面板没有独立桌面窗口几何；文件对话框仍可用。",
+      "contract": "提供文件选择、保存及可选窗口边界。",
+      "tests": [
+        "standalone:tests/host/nativeUi.test.ts",
+        "plugin:tests/host/nativeUi.test.ts"
+      ]
+    },
+    {
+      "id": "host/open-external",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/lib/openExternal.ts",
+        "plugin": "src/lib/openExternal.ts"
+      },
+      "reason": "外部链接由运行环境实际选择 opener，即使当前文本相同。",
+      "contract": "提供受控外链调用。",
+      "tests": [
+        "standalone:tests/lib/openExternal.test.ts",
+        "plugin:tests/lib/openExternal.test.ts"
+      ]
+    },
+    {
+      "id": "host/proxy-endpoint",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/lib/routeProxyEndpoint.ts",
+        "plugin": "src/lib/routeProxyEndpoint.ts"
+      },
+      "reason": "两个宿主默认监听地址不同。",
+      "contract": "为调用方拼接本地网关地址。",
+      "tests": [
+        "standalone:tests/routeProxyEndpoint.test.ts",
+        "plugin:tests/routeProxyEndpoint.test.ts"
+      ]
+    },
+    {
+      "id": "host/saas",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/saas/contributions.tsx",
+        "plugin": null
+      },
+      "reason": "SaaS 是独立版能力。",
+      "contract": "声明 SaaS 导航贡献，不进入公共 shell。",
+      "tests": [
+        "standalone:tests/SaasNavigation.test.tsx"
+      ]
+    },
+    {
+      "id": "host/transport",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/lib/transport/index.ts",
+        "plugin": "src/lib/transport/index.ts"
+      },
+      "reason": "独立版分 Desktop/Web，插件版由 SDK 适配调用和事件。",
+      "contract": "实现公共 Transport 调用与订阅接口。",
+      "tests": [
+        "standalone:tests/transport/transport.test.ts",
+        "plugin:tests/transport/otools-transport.test.ts"
+      ]
+    },
+    {
+      "id": "host/transport-detect",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/lib/transport/detect.ts",
+        "plugin": null
+      },
+      "reason": "独立版需要鉴别桌面或 Web。",
+      "contract": "为独立版选择传输实现。",
+      "tests": [
+        "standalone:tests/transport/transport.test.ts"
+      ]
+    },
+    {
+      "id": "host/transport-tauri",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/lib/transport/tauri-transport.ts",
+        "plugin": null
+      },
+      "reason": "独立版专用的 Tauri 传输。",
+      "contract": "向 Transport 提供 Tauri 命令/事件。",
+      "tests": [
+        "standalone:tests/transport/transport.test.ts"
+      ]
+    },
+    {
+      "id": "host/transport-web",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/lib/transport/web-transport.ts",
+        "plugin": null
+      },
+      "reason": "独立版 Web 需要 HTTP 和事件连接。",
+      "contract": "向 Transport 提供 Web 命令/事件。",
+      "tests": [
+        "standalone:tests/transport/transport.test.ts"
+      ]
+    },
+    {
+      "id": "host/updates",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/screens/UpdatesScreen.tsx",
+        "plugin": null
+      },
+      "reason": "独立版自管更新渠道与安装。",
+      "contract": "展示和操作独立版发布更新。",
+      "tests": [
+        "standalone:tests/UpdatesScreen.test.tsx"
+      ]
+    },
+    {
+      "id": "host/version",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/lib/appVersion.ts",
+        "plugin": "src/lib/appVersion.ts"
+      },
+      "reason": "版本来自对应宿主的独立发布产物。",
+      "contract": "提供关于页显示版本。",
+      "tests": [
+        "standalone:tests/AboutScreen.test.tsx",
+        "plugin:tests/AboutScreen.test.tsx"
+      ]
+    },
+    {
+      "id": "host/vibe",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/screens/VibeScreen.tsx",
+        "plugin": null
+      },
+      "reason": "Vibe 依赖独立版终端工作区。",
+      "contract": "提供独立版终端宿主页。",
+      "tests": [
+        "standalone:tests/VibeScreen.test.tsx"
+      ]
+    },
+    {
+      "id": "host/account-shell",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/screens/CodexChannelsScreen.tsx",
+        "plugin": "src/screens/CodexChannelsScreen.tsx"
+      },
+      "reason": "模态已收敛到供应商账号页工具栏，两端共用紧凑类型筛选；独立版另有流量入口回调。",
+      "tests": [
+        "standalone:tests/CodexChannelsScreen.test.tsx",
+        "plugin:tests/CodexChannelsScreen.test.tsx",
+        "standalone:tests/AppLayout.test.tsx",
+        "plugin:tests/AppLayout.test.tsx"
+      ],
+      "contract": "同一个 codex 账号池按通用/图片/视频/音频/向量筛选；默认与持久化、外部模态控制、深链聚焦一致，宿主导航回调分别适配。"
+    },
+    {
+      "id": "pending/accounts",
+      "kind": "pending",
+      "paths": {
+        "standalone": "src/screens/AccountsScreen.tsx",
+        "plugin": "src/screens/AccountsScreen.tsx"
+      },
+      "reason": "紧凑工具栏、统一统计条、额度窗口、OAuth 厂商入口/可审阅草稿和创建/编辑页请求处理已移植。按 OT 只读旧故障策略做迁移，不再双写；通用模型映射、预设和中转余额交互尚待逐项核对。",
+      "nextTask": "核对通用池 Claude 槽位、1M、模型映射/预设及中转余额浮层；检查分组操作与路由行为。保留真实 SaaS/宿主动作及旧 Claude 组兼容，不将整个账号页提前标为已对齐。",
+      "tests": [
+        "standalone:tests/AccountsScreen.test.tsx",
+        "plugin:tests/AccountsScreen.test.tsx"
+      ]
+    },
+    {
+      "id": "pending/client-setup",
+      "kind": "pending",
+      "paths": {
+        "standalone": "src/screens/ClientSetupScreen.tsx",
+        "plugin": "src/screens/ClientSetupScreen.tsx"
+      },
+      "reason": "Cursor 手动卡片和路由选模已共享；其它客户端的配置写入及宿主 UI 各自保留。",
+      "nextTask": "按其它客户端的可见流程与配置写入行为逐项对照。",
+      "tests": [
+        "standalone:tests/ClientSetupScreen.test.tsx",
+        "plugin:tests/ClientSetupScreen.test.tsx"
+      ]
+    },
+    {
+      "id": "pending/credential-selection",
+      "kind": "pending",
+      "paths": {
+        "standalone": "src-tauri/src/models/route_credential_transfer.rs",
+        "plugin": "native/src/models/route_credential_transfer.rs"
+      },
+      "reason": "两端都在启动时合并未被引用的旧组；独立版额外提供旧 Claude 备份组视图与多组选区导出，插件按单组选区导出。",
+      "nextTask": "只有插件也需要导出保留的多个旧组时，才补多组选区，不复制独立版的清理流程。",
+      "tests": [
+        "standalone:tests/lib/routeCredentialTransfer.test.ts",
+        "plugin:tests/lib/routeCredentialTransfer.test.ts"
+      ]
+    },
+    {
+      "id": "pending/gateway",
+      "kind": "pending",
+      "paths": {
+        "standalone": "src/screens/GatewayScreen.tsx",
+        "plugin": "src/screens/GatewayScreen.tsx"
+      },
+      "reason": "模型目录的数据源已统一；网关控制、实时日志和宿主服务能力仍不同。",
+      "nextTask": "对照网关状态、日志订阅与连接参数展示，保留宿主差异。",
+      "tests": [
+        "standalone:tests/GatewayScreen.test.tsx",
+        "plugin:tests/GatewayScreen.test.tsx"
+      ]
+    },
+    {
+      "id": "pending/pii-runtime",
+      "kind": "pending",
+      "paths": {
+        "standalone": "src-tauri/src/services/pii_model/runtime.rs",
+        "plugin": "native/src/services/pii_model/runtime.rs"
+      },
+      "reason": "两个宿主的 PII 模型加载、下载和退出边界不同。",
+      "nextTask": "先验证运行与停止语义，不直接覆盖生命周期。",
+      "tests": [
+        "standalone:src-tauri/src/services/pii_model/runtime.rs",
+        "plugin:native/src/services/pii_model/runtime.rs"
+      ]
+    },
+    {
+      "id": "pending/pii-settings",
+      "kind": "pending",
+      "paths": {
+        "standalone": "src/components/settings/PiiModelSettings.tsx",
+        "plugin": "src/components/settings/PiiModelSettings.tsx"
+      },
+      "reason": "PII 模型设置和回调依赖各自的 runtime。",
+      "nextTask": "先明确模型下载、阈值与关闭行为的公共契约。",
+      "tests": [
+        "standalone:tests/otoolsPiiModel.test.tsx",
+        "plugin:tests/PiiModelSettings.test.tsx"
+      ]
+    },
+    {
+      "id": "host/request-log",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/components/accounts/RequestLogPanel.tsx",
+        "plugin": "src/components/accounts/RequestLogPanel.tsx"
+      },
+      "reason": "以插件版请求日志的表头、行布局、详情和筛选行为为基准；独立版保留自定义时间范围与分页接入。",
+      "tests": [
+        "standalone:tests/RequestLogPanel.test.tsx",
+        "plugin:tests/RequestLogPanel.test.tsx"
+      ],
+      "contract": "两端共享插件版展示契约；宿主 API、时间范围输入和分页参数由各自客户端适配，不从当前账号目录补写历史事实。"
+    },
+    {
+      "id": "pending/sessions",
+      "kind": "pending",
+      "paths": {
+        "standalone": "src/screens/SessionsScreen.tsx",
+        "plugin": "src/screens/SessionsScreen.tsx"
+      },
+      "reason": "会话页的宿主操作及恢复流不同。",
+      "nextTask": "拆分共同会话列表和宿主专属动作。",
+      "tests": [
+        "standalone:tests/SessionsScreen.test.tsx",
+        "plugin:tests/SessionsScreen.test.tsx"
+      ]
+    },
+    {
+      "id": "pending/settings",
+      "kind": "pending",
+      "paths": {
+        "standalone": "src/screens/SettingsScreen.tsx",
+        "plugin": "src/screens/SettingsScreen.tsx"
+      },
+      "reason": "设置槽位已共用，但宿主开关、隐私和表单内容仍有差异。",
+      "nextTask": "逐项核对行为后再抽取公共片段。",
+      "tests": [
+        "standalone:tests/SettingsScreen.test.tsx",
+        "plugin:tests/SettingsScreen.test.tsx"
+      ]
+    },
+    {
+      "id": "host/traffic",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/screens/TrafficScreen.tsx",
+        "plugin": "src/screens/TrafficScreen.tsx"
+      },
+      "reason": "以插件版 live/replay/simulation 交互、历史字段和活动模型为基准；独立版保留桌面/Web 宿主接入。",
+      "tests": [
+        "standalone:tests/TrafficScreen.test.tsx",
+        "plugin:tests/TrafficScreen.test.tsx"
+      ],
+      "contract": "两端共享插件版回放 DTO、节点模型、上游模型聚合和只读回放语义；宿主命令与运行时事件桥接各自适配。"
+    },
+    {
+      "id": "host/traffic-styles",
+      "kind": "host-adapter",
+      "paths": {
+        "standalone": "src/screens/TrafficScreen.css",
+        "plugin": "src/screens/TrafficScreen.css"
+      },
+      "reason": "以插件版流量页节点、回放控制和账户模型展示样式为基准；独立版保留宿主容器尺寸适配。",
+      "tests": [
+        "standalone:tests/TrafficScreen.test.tsx",
+        "plugin:tests/TrafficScreen.test.tsx"
+      ],
+      "contract": "共享插件版视觉层级、节点样式和回放元数据布局；宿主级容器尺寸及主题入口由各自页面适配。"
+    },
+    {
+      "id": "rust/core/usage_history.rs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src-tauri/src/core/usage_history.rs",
+        "plugin": "native/src/core/usage_history.rs"
+      },
+      "tests": [
+        "standalone:src-tauri/src/services/usage_history_compaction_service.rs",
+        "plugin:native/src/services/usage_history_compaction_service.rs"
+      ],
+      "sha256": "fdcc9d8aac69290fd82211da9396cddd1364a97cf3ceafb6a87d2c16afc72334"
+    },
+    {
+      "id": "rust/database/repositories/route_group_migration.rs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src-tauri/src/database/repositories/route_group_migration.rs",
+        "plugin": "native/src/database/repositories/route_group_migration.rs"
+      },
+      "tests": [
+        "standalone:src-tauri/src/database/migration_unified_pool_tests.rs",
+        "plugin:native/src/database/migration_unified_pool_tests.rs"
+      ],
+      "sha256": "3f5c46db9f3d4e67a58d2cb2bc9eb3b472cdcf225a542cbcb74f10cd9865272a"
+    },
+    {
+      "id": "rust/models/platform.rs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src-tauri/src/models/platform.rs",
+        "plugin": "native/src/models/platform.rs"
+      },
+      "tests": [
+        "standalone:src-tauri/src/models/platform.rs",
+        "plugin:native/src/models/platform.rs"
+      ],
+      "sha256": "0a5f8c7c854e3e0171d02ae36c70850f0086b657f00d987a74b0555112c4bb4f"
+    },
+    {
+      "id": "rust/services/core_runtime/events.rs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src-tauri/src/services/core_runtime/events.rs",
+        "plugin": "native/src/services/core_runtime/events.rs"
+      },
+      "tests": [
+        "standalone:src-tauri/src/services/core_runtime/tests.rs",
+        "plugin:native/src/services/core_runtime/tests.rs"
+      ],
+      "sha256": "7271b483f9ba010d2a6febccb978a12f9b887d53e1bc306326790acad13ae4b0"
+    },
+    {
+      "id": "rust/services/core_runtime/lifecycle.rs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src-tauri/src/services/core_runtime/lifecycle.rs",
+        "plugin": "native/src/services/core_runtime/lifecycle.rs"
+      },
+      "tests": [
+        "standalone:src-tauri/src/services/core_runtime/tests.rs",
+        "plugin:native/src/services/core_runtime/tests.rs"
+      ],
+      "sha256": "1354a79b5f0993224c031c982a43c1d7734f8f50e91756fb4c5de87835063304"
+    },
+    {
+      "id": "rust/services/core_runtime/mod.rs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src-tauri/src/services/core_runtime/mod.rs",
+        "plugin": "native/src/services/core_runtime/mod.rs"
+      },
+      "tests": [
+        "standalone:src-tauri/src/services/core_runtime/tests.rs",
+        "plugin:native/src/services/core_runtime/tests.rs"
+      ],
+      "sha256": "2047d8c18d3e37d5a9973f97c90c3f4a3918d58a55e03f36603300298b81f050"
+    },
+    {
+      "id": "rust/services/core_runtime/prepare.rs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src-tauri/src/services/core_runtime/prepare.rs",
+        "plugin": "native/src/services/core_runtime/prepare.rs"
+      },
+      "tests": [
+        "standalone:src-tauri/src/services/core_runtime/tests.rs",
+        "plugin:native/src/services/core_runtime/tests.rs"
+      ],
+      "sha256": "24f45025ca29dc06e2753db0c444e74b9ba25dea42998131e29708122f4f06c9"
+    },
+    {
+      "id": "rust/services/core_runtime/tasks.rs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src-tauri/src/services/core_runtime/tasks.rs",
+        "plugin": "native/src/services/core_runtime/tasks.rs"
+      },
+      "tests": [
+        "standalone:src-tauri/src/services/core_runtime/tests.rs",
+        "plugin:native/src/services/core_runtime/tests.rs"
+      ],
+      "sha256": "ddabc9a1396f3a9439c3ce3a5875ac2f4832e937bfca9339655220952a9d921f"
+    },
+    {
+      "id": "rust/services/core_runtime/tests.rs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src-tauri/src/services/core_runtime/tests.rs",
+        "plugin": "native/src/services/core_runtime/tests.rs"
+      },
+      "tests": [
+        "standalone:src-tauri/src/services/core_runtime/tests.rs",
+        "plugin:native/src/services/core_runtime/tests.rs"
+      ],
+      "sha256": "b21ca1b6c18841d503189f62b899bbb5315d21cc93058fdfe1d619b4f335e531"
+    },
+    {
+      "id": "rust/services/route_credential_transfer_codec.rs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src-tauri/src/services/route_credential_transfer_codec.rs",
+        "plugin": "native/src/services/route_credential_transfer_codec.rs"
+      },
+      "tests": [
+        "standalone:src-tauri/src/services/route_credential_transfer_codec.rs",
+        "plugin:native/src/services/route_credential_transfer_codec.rs"
+      ],
+      "sha256": "0eba9f009b95bb11000cfdd3c2d600368decdac4eea279f0ddd62a5c8603630e"
+    },
+    {
+      "id": "rust/services/route_protocol_bridge/common.rs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src-tauri/src/services/route_protocol_bridge/common.rs",
+        "plugin": "native/src/services/route_protocol_bridge/common.rs"
+      },
+      "tests": [
+        "standalone:src-tauri/src/services/route_protocol_bridge/common.rs",
+        "plugin:native/src/services/route_protocol_bridge/common.rs"
+      ],
+      "sha256": "ec0c6179128dc767c99fecfb61a666c722290acd628511dc7e8148b60a9d9cf5"
+    },
+    {
+      "id": "rust/services/usage_response_body_cleanup_service.rs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src-tauri/src/services/usage_response_body_cleanup_service.rs",
+        "plugin": "native/src/services/usage_response_body_cleanup_service.rs"
+      },
+      "tests": [
+        "standalone:src-tauri/src/services/usage_response_body_cleanup_service.rs",
+        "plugin:native/src/services/usage_response_body_cleanup_service.rs"
+      ],
+      "sha256": "0df48a87abc1adbe46c72ff9240fb13cd3744971e9bf6763393a3f04fc031aab"
+    },
+    {
+      "id": "rust/services/usage_response_id_backfill_service.rs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src-tauri/src/services/usage_response_id_backfill_service.rs",
+        "plugin": "native/src/services/usage_response_id_backfill_service.rs"
+      },
+      "tests": [
+        "standalone:src-tauri/src/services/usage_response_id_backfill_service.rs",
+        "plugin:native/src/services/usage_response_id_backfill_service.rs"
+      ],
+      "sha256": "ba731db28cd708c93af9f38e43c44694edd325a8883285832bb31c46a3d99354"
+    },
+    {
+      "id": "scripts/shared-core/boundaries.mjs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "scripts/shared-core/boundaries.mjs",
+        "plugin": "scripts/shared-core/boundaries.mjs"
+      },
+      "tests": [
+        "standalone:scripts/shared-core/boundaries.test.mjs",
+        "plugin:scripts/shared-core/boundaries.test.mjs"
+      ],
+      "sha256": "0cbbeadbf723f6497b1953bb9d290a4fcdbb2a8c6709b3305ac8412c0f360048"
+    },
+    {
+      "id": "scripts/shared-core/boundaries.test.mjs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "scripts/shared-core/boundaries.test.mjs",
+        "plugin": "scripts/shared-core/boundaries.test.mjs"
+      },
+      "tests": [
+        "standalone:scripts/shared-core/boundaries.test.mjs",
+        "plugin:scripts/shared-core/boundaries.test.mjs"
+      ],
+      "sha256": "5a7c4f0d6095e0eb508c016eb75ac43dcc3578b9407a8fe2306ee63fd2cdc662"
+    },
+    {
+      "id": "scripts/shared-core/check.mjs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "scripts/shared-core/check.mjs",
+        "plugin": "scripts/shared-core/check.mjs"
+      },
+      "tests": [
+        "standalone:scripts/shared-core/check.test.mjs",
+        "plugin:scripts/shared-core/check.test.mjs"
+      ],
+      "sha256": "5260bb7b80ca73446296e022ffe18b01e9e24e56131d3b33d32f892240cd3028"
+    },
+    {
+      "id": "scripts/shared-core/check.test.mjs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "scripts/shared-core/check.test.mjs",
+        "plugin": "scripts/shared-core/check.test.mjs"
+      },
+      "tests": [
+        "standalone:scripts/shared-core/check.test.mjs",
+        "plugin:scripts/shared-core/check.test.mjs"
+      ],
+      "sha256": "8e55a38a796c866e199dfcd21cca31f10e0f9570e86895ffbe1eb1023b5d7918"
+    },
+    {
+      "id": "scripts/shared-core/cli.mjs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "scripts/shared-core/cli.mjs",
+        "plugin": "scripts/shared-core/cli.mjs"
+      },
+      "tests": [
+        "standalone:scripts/shared-core/check.test.mjs",
+        "plugin:scripts/shared-core/check.test.mjs"
+      ],
+      "sha256": "e1b2e12f9a18e86e9deca00516c1b263fdf6056ec1920cc574be4201eed888ed"
+    },
+    {
+      "id": "scripts/shared-core/schema.mjs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "scripts/shared-core/schema.mjs",
+        "plugin": "scripts/shared-core/schema.mjs"
+      },
+      "tests": [
+        "standalone:scripts/shared-core/schema.test.mjs",
+        "plugin:scripts/shared-core/schema.test.mjs"
+      ],
+      "sha256": "d3d31d38c89a537e6de2dff90e3654004a97457298179a3dd6280ab07dd97d51"
+    },
+    {
+      "id": "scripts/shared-core/schema.test.mjs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "scripts/shared-core/schema.test.mjs",
+        "plugin": "scripts/shared-core/schema.test.mjs"
+      },
+      "tests": [
+        "standalone:scripts/shared-core/schema.test.mjs",
+        "plugin:scripts/shared-core/schema.test.mjs"
+      ],
+      "sha256": "17f726183268099a6f71c5a1c60a58235477a58ac32b501d66e90967f40e9334"
+    },
+    {
+      "id": "scripts/shared-core/snapshot.mjs",
+      "kind": "shared",
+      "paths": {
+        "standalone": "scripts/shared-core/snapshot.mjs",
+        "plugin": "scripts/shared-core/snapshot.mjs"
+      },
+      "tests": [
+        "standalone:scripts/shared-core/check.test.mjs",
+        "plugin:scripts/shared-core/check.test.mjs"
+      ],
+      "sha256": "6081571b066575b59806832958ad6da196256281a26a6e778fa07536cd3200b1"
+    },
+    {
+      "id": "src/app/appshell.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/app/AppShell.tsx",
+        "plugin": "src/app/AppShell.tsx"
+      },
+      "tests": [
+        "standalone:tests/app/AppShell.test.tsx",
+        "plugin:tests/app/AppShell.test.tsx"
+      ],
+      "sha256": "3b569be04c0944859f53552247e73aa4ef349433c5e5d923d92d616f78ed3dea"
+    },
+    {
+      "id": "src/app/contributions.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/app/contributions.ts",
+        "plugin": "src/app/contributions.ts"
+      },
+      "tests": [
+        "standalone:tests/app/contributions.test.ts",
+        "plugin:tests/app/contributions.test.ts"
+      ],
+      "sha256": "a9a130b3529e97d722e078f9b3ffa8b46a703a49184d66a7f65a1a082c47ce72"
+    },
+    {
+      "id": "src/app/hostuitypes.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/app/hostUiTypes.ts",
+        "plugin": "src/app/hostUiTypes.ts"
+      },
+      "tests": [
+        "standalone:tests/host/nativeUi.test.ts",
+        "plugin:tests/host/nativeUi.test.ts"
+      ],
+      "sha256": "94ad0c12f8a57d88a0e9cc48035c1988cb4c1293a815cc0e8456b05fb45cefb5"
+    },
+    {
+      "id": "src/app/navigation/navigationitem.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/app/navigation/NavigationItem.tsx",
+        "plugin": "src/app/navigation/NavigationItem.tsx"
+      },
+      "tests": [
+        "standalone:tests/app/NavigationTree.test.tsx",
+        "plugin:tests/app/NavigationTree.test.tsx"
+      ],
+      "sha256": "08bd5959b74dfbb7f6b8fe2fbbf9ec4fb0b7e79ba8f12cca120468648e871722"
+    },
+    {
+      "id": "src/app/navigation/navigationtree.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/app/navigation/NavigationTree.tsx",
+        "plugin": "src/app/navigation/NavigationTree.tsx"
+      },
+      "tests": [
+        "standalone:tests/app/NavigationTree.test.tsx",
+        "plugin:tests/app/NavigationTree.test.tsx"
+      ],
+      "sha256": "9003b6c3ff08ac068d2e2d483aedc37c4926c9d3a69d7da870548d88ee1b8bc6"
+    },
+    {
+      "id": "src/app/navigation/types.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/app/navigation/types.ts",
+        "plugin": "src/app/navigation/types.ts"
+      },
+      "tests": [
+        "standalone:tests/app/CoreNavigation.test.tsx",
+        "plugin:tests/app/CoreNavigation.test.tsx"
+      ],
+      "sha256": "57d8154b776ff3c36a8e1bbb5320d7f9fc7b694bbf74bf2dca8a4de3bfebfc2c"
+    },
+    {
+      "id": "src/app/navigation/usecorenavigation.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/app/navigation/useCoreNavigation.ts",
+        "plugin": "src/app/navigation/useCoreNavigation.ts"
+      },
+      "tests": [
+        "standalone:tests/app/CoreNavigation.test.tsx",
+        "plugin:tests/app/CoreNavigation.test.tsx"
+      ],
+      "sha256": "41eb5472bbf8a8374c2b3e2c1c0f2f901e46c5d194d01476e5bf7edcddce54f4"
+    },
+    {
+      "id": "src/app/screens/assemblescreencontributions.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/app/screens/assembleScreenContributions.ts",
+        "plugin": "src/app/screens/assembleScreenContributions.ts"
+      },
+      "tests": [
+        "standalone:tests/app/AppShell.test.tsx",
+        "plugin:tests/app/AppShell.test.tsx"
+      ],
+      "sha256": "3b450de9afc71343beb49d588a8c8b529e0434ff978e4ff4bcc2523f4d6bbc4e"
+    },
+    {
+      "id": "src/app/screens/corescreens.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/app/screens/CoreScreens.tsx",
+        "plugin": "src/app/screens/CoreScreens.tsx"
+      },
+      "tests": [
+        "standalone:tests/app/AppShell.test.tsx",
+        "plugin:tests/app/AppShell.test.tsx"
+      ],
+      "sha256": "48fcb5b183fd20ffae021e2f9cf7bc69c7d3302d96b536e6aaca2feb9cef901f"
+    },
+    {
+      "id": "src/app/screens/screenboundary.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/app/screens/ScreenBoundary.tsx",
+        "plugin": "src/app/screens/ScreenBoundary.tsx"
+      },
+      "tests": [
+        "standalone:tests/app/ScreenBoundary.test.tsx",
+        "plugin:tests/app/ScreenBoundary.test.tsx"
+      ],
+      "sha256": "808c3cadf33e6121fe8a128813ec14ed812a6c0713ed3ded1b092ba64e21fef7"
+    },
+    {
+      "id": "src/app/screens/screenoutlet.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/app/screens/ScreenOutlet.tsx",
+        "plugin": "src/app/screens/ScreenOutlet.tsx"
+      },
+      "tests": [
+        "standalone:tests/app/AppShell.test.tsx",
+        "plugin:tests/app/AppShell.test.tsx"
+      ],
+      "sha256": "933c0d8d3e1036a16f9241622bd1dff55494d9e2b9984fa17ce121763b42d5c2"
+    },
+    {
+      "id": "src/app/settings/settingscontributions.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/app/settings/SettingsContributions.tsx",
+        "plugin": "src/app/settings/SettingsContributions.tsx"
+      },
+      "tests": [
+        "standalone:tests/app/SettingsContributions.test.tsx",
+        "plugin:tests/app/SettingsContributions.test.tsx"
+      ],
+      "sha256": "fba03bf08a8e41738dd125b79b251d308ad554eb3cc6d9c4cb8caf9dea140061"
+    },
+    {
+      "id": "src/app/validatecontributions.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/app/validateContributions.ts",
+        "plugin": "src/app/validateContributions.ts"
+      },
+      "tests": [
+        "standalone:tests/app/contributions.test.ts",
+        "plugin:tests/app/contributions.test.ts"
+      ],
+      "sha256": "98b9d83469345030e9bb5ff5c3bb3cc4071ce6aa23ba44342b6a91998e528f6e"
+    },
+    {
+      "id": "src/components/accounts/cursormanualsetup.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/components/accounts/CursorManualSetup.tsx",
+        "plugin": "src/components/accounts/CursorManualSetup.tsx"
+      },
+      "tests": [
+        "standalone:tests/ClientSetupScreen.test.tsx",
+        "plugin:tests/ClientSetupScreen.test.tsx"
+      ],
+      "sha256": "b9ab4c21ad6e63ba367ca25d1a2c0f04d6e75d5fd50bc778db2c5ec0997f6e6a"
+    },
+    {
+      "id": "src/components/accounts/modelpricingdialog.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/components/accounts/ModelPricingDialog.tsx",
+        "plugin": "src/components/accounts/ModelPricingDialog.tsx"
+      },
+      "tests": [
+        "standalone:tests/UsageOverviewPanel.test.tsx",
+        "standalone:tests/modelPricing.test.ts",
+        "plugin:tests/UsageOverviewPanel.test.tsx",
+        "plugin:tests/modelPricing.test.ts"
+      ],
+      "sha256": "b405c9b3c16997edbe5691ac52fa88be06ef3b6cb2b10a8f16dbf8fbec5a2daf"
+    },
+    {
+      "id": "src/components/accounts/supplierfiltermenu.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/components/accounts/SupplierFilterMenu.tsx",
+        "plugin": "src/components/accounts/SupplierFilterMenu.tsx"
+      },
+      "tests": [
+        "standalone:tests/SupplierFilterSelect.test.tsx",
+        "plugin:tests/SupplierFilterSelect.test.tsx"
+      ],
+      "sha256": "81f15fda4a1fbe524e0380d69eb7ba2592c1eb1a8201e1fff5c31b69f45bde95"
+    },
+    {
+      "id": "src/components/accounts/supplierfilterselect.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/components/accounts/SupplierFilterSelect.tsx",
+        "plugin": "src/components/accounts/SupplierFilterSelect.tsx"
+      },
+      "tests": [
+        "standalone:tests/SupplierFilterSelect.test.tsx",
+        "plugin:tests/SupplierFilterSelect.test.tsx"
+      ],
+      "sha256": "d73a5c88bca002b10446277f887ee2a139ebdf14ebb8871342e0cec987f9f6ec"
+    },
+    {
+      "id": "src/components/brand/agentbrandmark.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/components/brand/AgentBrandMark.tsx",
+        "plugin": "src/components/brand/AgentBrandMark.tsx"
+      },
+      "tests": [
+        "standalone:tests/ClientSetupScreen.test.tsx",
+        "plugin:tests/ClientSetupScreen.test.tsx"
+      ],
+      "sha256": "17fc40ef5d53412b242ab9ba8bc8816f0e0b40de2941939da9bdbf514b8a2dd2"
+    },
+    {
+      "id": "src/components/pipelinefloweditor.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/components/PipelineFlowEditor.tsx",
+        "plugin": "src/components/PipelineFlowEditor.tsx"
+      },
+      "tests": [
+        "standalone:tests/PipelineFlowEditor.test.tsx",
+        "plugin:tests/PipelineFlowEditor.test.tsx"
+      ],
+      "sha256": "1f1f777bdcd3d64e29ae17536b229bc4ae8d906d63d2d2e9f14278617e2164bf"
+    },
+    {
+      "id": "src/components/ui/errorboundary.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/components/ui/ErrorBoundary.tsx",
+        "plugin": "src/components/ui/ErrorBoundary.tsx"
+      },
+      "tests": [
+        "standalone:tests/ErrorBoundary.test.tsx",
+        "plugin:tests/ErrorBoundary.test.tsx"
+      ],
+      "sha256": "de2eaa2413c8bd29576bfc2ec7e11b596f39aa11be2c2c9f96bd87099bec3058"
+    },
+    {
+      "id": "src/imagegen/api.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/imagegen/api.ts",
+        "plugin": "src/imagegen/api.ts"
+      },
+      "tests": [
+        "standalone:tests/ImageGenerationScreen.test.tsx",
+        "plugin:tests/ImageGenerationScreen.test.tsx"
+      ],
+      "sha256": "8fbbced2c1b7452e16efc6d7c9bb8f2e82a6538a6421d021bc88b996d16a9513"
+    },
+    {
+      "id": "src/imagegen/imagegen.css",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/imagegen/imagegen.css",
+        "plugin": "src/imagegen/imagegen.css"
+      },
+      "tests": [
+        "standalone:tests/ImageGenerationScreen.test.tsx",
+        "plugin:tests/ImageGenerationScreen.test.tsx"
+      ],
+      "sha256": "5b77b3dfe8840344735304ac77172ef09595fa7477c355679dc0740595c29af4"
+    },
+    {
+      "id": "src/imagegen/imagegenerationscreen.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/imagegen/ImageGenerationScreen.tsx",
+        "plugin": "src/imagegen/ImageGenerationScreen.tsx"
+      },
+      "tests": [
+        "standalone:tests/ImageGenerationScreen.test.tsx",
+        "plugin:tests/ImageGenerationScreen.test.tsx"
+      ],
+      "sha256": "dcdb6125f19b1e228610d015b43b7583bca2ff7cbffa3703e527c0d86905e24e"
+    },
+    {
+      "id": "src/imagegen/types.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/imagegen/types.ts",
+        "plugin": "src/imagegen/types.ts"
+      },
+      "tests": [
+        "standalone:tests/ImageGenerationScreen.test.tsx",
+        "plugin:tests/ImageGenerationScreen.test.tsx"
+      ],
+      "sha256": "527dab07050a505c31b099b7ae4e4d4a738eaa07b241499d9a4cd8c1998774b5"
+    },
+    {
+      "id": "src/lib/accountmodalities.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/lib/accountModalities.ts",
+        "plugin": "src/lib/accountModalities.ts"
+      },
+      "tests": [
+        "standalone:tests/lib/accountModalities.test.ts",
+        "plugin:tests/lib/accountModalities.test.ts"
+      ],
+      "sha256": "7d4c3b588b83817ffaa1cac5b938f3e784d9ed60b08f982e4c553f795505b6db"
+    },
+    {
+      "id": "src/lib/agentclients.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/lib/agentClients.ts",
+        "plugin": "src/lib/agentClients.ts"
+      },
+      "tests": [
+        "standalone:tests/RequestLogPanel.test.tsx",
+        "standalone:tests/TrafficScreen.test.tsx",
+        "plugin:tests/RequestLogPanel.test.tsx",
+        "plugin:tests/TrafficScreen.test.tsx"
+      ],
+      "sha256": "007f9081c919857016e14f89699877936d8833a3f2a5a4927fc4a96fb3c3418a"
+    },
+    {
+      "id": "src/lib/api/settingsupdates.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/lib/api/settingsUpdates.ts",
+        "plugin": "src/lib/api/settingsUpdates.ts"
+      },
+      "tests": [
+        "standalone:tests/app/settingsUpdates.test.ts",
+        "plugin:tests/app/settingsUpdates.test.ts"
+      ],
+      "sha256": "0fe18fd5ca5d5b07775d3197b4323c735b79bf45203a9734463fc9e2338974b5"
+    },
+    {
+      "id": "src/lib/modelpricing.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/lib/modelPricing.ts",
+        "plugin": "src/lib/modelPricing.ts"
+      },
+      "tests": [
+        "standalone:tests/modelPricing.test.ts",
+        "plugin:tests/modelPricing.test.ts"
+      ],
+      "sha256": "5d27ad3ceb8cd2ce6469bcd40771797dfd6d4bac340fdd01d9ac055ebd07952e"
+    },
+    {
+      "id": "src/lib/routepoolgrouplabel.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/lib/routePoolGroupLabel.ts",
+        "plugin": "src/lib/routePoolGroupLabel.ts"
+      },
+      "tests": [
+        "standalone:tests/AccountsScreen.test.tsx",
+        "plugin:tests/AccountsScreen.test.tsx"
+      ],
+      "sha256": "6cab53159bef9078315f391b15ea272069a9963dacdc58df8fcec366a0fa8dc6"
+    },
+    {
+      "id": "src/lib/routeproxymodels.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/lib/routeProxyModels.ts",
+        "plugin": "src/lib/routeProxyModels.ts"
+      },
+      "tests": [
+        "standalone:tests/routeProxyModels.test.ts",
+        "standalone:tests/GatewayScreen.test.tsx",
+        "plugin:tests/routeProxyModels.test.ts",
+        "plugin:tests/GatewayScreen.test.tsx",
+        "standalone:tests/ClientSetupScreen.test.tsx",
+        "plugin:tests/ClientSetupScreen.test.tsx"
+      ],
+      "sha256": "c76da2118a07a4302222d0fdbb7127fdc6ecc749f15ae67531f6d82618cdb67d"
+    },
+    {
+      "id": "src/lib/transport/releasesubscription.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/lib/transport/releaseSubscription.ts",
+        "plugin": "src/lib/transport/releaseSubscription.ts"
+      },
+      "tests": [
+        "standalone:tests/app/asyncCleanup.test.tsx",
+        "plugin:tests/app/asyncCleanup.test.tsx"
+      ],
+      "sha256": "7d7f4fbd618c102f973cebc61566201ba9b655ae5a95989ec6e90ea92aa41ddc"
+    },
+    {
+      "id": "src/lib/transport/types.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/lib/transport/types.ts",
+        "plugin": "src/lib/transport/types.ts"
+      },
+      "tests": [
+        "standalone:tests/app/asyncCleanup.test.tsx",
+        "plugin:tests/app/asyncCleanup.test.tsx"
+      ],
+      "sha256": "38a5b4598418f4401952ca381d707d84a58730359710a99eebfcc06931b9c458"
+    },
+    {
+      "id": "src/screens/aboutscreen.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/screens/AboutScreen.tsx",
+        "plugin": "src/screens/AboutScreen.tsx"
+      },
+      "tests": [
+        "standalone:tests/AboutScreen.test.tsx",
+        "plugin:tests/AboutScreen.test.tsx"
+      ],
+      "sha256": "8658eeeffa6be9e97c214ad438771f16a29d590621e34823e9f38c892388b626"
+    },
+    {
+      "id": "src/screens/batchesscreen.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/screens/BatchesScreen.tsx",
+        "plugin": "src/screens/BatchesScreen.tsx"
+      },
+      "tests": [
+        "standalone:tests/BatchList.test.tsx",
+        "plugin:tests/BatchList.test.tsx"
+      ],
+      "sha256": "42300f9735b30d736e596455d593e637a2064b0cb939456ec71bed895880269f"
+    },
+    {
+      "id": "src/screens/cryptotoolsscreen.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/screens/CryptoToolsScreen.tsx",
+        "plugin": "src/screens/CryptoToolsScreen.tsx"
+      },
+      "tests": [
+        "standalone:tests/CryptoToolsScreen.test.tsx",
+        "plugin:tests/CryptoToolsScreen.test.tsx"
+      ],
+      "sha256": "8fbb7d2250d602077aeb66f39e71cbe2b4706bcb671afe2ff5ab6d8a40bc3d23"
+    },
+    {
+      "id": "src/screens/dashboardscreen.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/screens/DashboardScreen.tsx",
+        "plugin": "src/screens/DashboardScreen.tsx"
+      },
+      "tests": [
+        "standalone:tests/DashboardScreen.test.tsx",
+        "plugin:tests/DashboardScreen.test.tsx"
+      ],
+      "sha256": "6e770c6a3a6789b820e0f99909f96003aa3fc51f28245832647053b9998cb450"
+    },
+    {
+      "id": "src/screens/importsscreen.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/screens/ImportsScreen.tsx",
+        "plugin": "src/screens/ImportsScreen.tsx"
+      },
+      "tests": [
+        "standalone:tests/ImportPanel.test.tsx",
+        "plugin:tests/ImportPanel.test.tsx"
+      ],
+      "sha256": "dd130e2b3eff7724d6e216a9f7a260bcd6bb320e345f1b534859896a172741db"
+    },
+    {
+      "id": "src/screens/insightsscreen.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/screens/InsightsScreen.tsx",
+        "plugin": "src/screens/InsightsScreen.tsx"
+      },
+      "tests": [
+        "standalone:tests/SettingsScreen.test.tsx",
+        "plugin:tests/SettingsScreen.test.tsx"
+      ],
+      "sha256": "920ae3a85d83c3353285b25073e75a8563718bae1c5c8afb2cd04e94ef2e9412"
+    },
+    {
+      "id": "src/screens/mcpscreen.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/screens/McpScreen.tsx",
+        "plugin": "src/screens/McpScreen.tsx"
+      },
+      "tests": [
+        "standalone:tests/McpScreen.test.tsx",
+        "plugin:tests/McpScreen.test.tsx"
+      ],
+      "sha256": "a7362578ac5fc6602196c085c6d1a1bfe6c5870ffb16e5280d73b264a6eb1227"
+    },
+    {
+      "id": "src/screens/ocrscreen.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/screens/OcrScreen.tsx",
+        "plugin": "src/screens/OcrScreen.tsx"
+      },
+      "tests": [
+        "standalone:tests/OcrScreen.test.tsx",
+        "plugin:tests/OcrScreen.test.tsx"
+      ],
+      "sha256": "9ba89613f0cb1f726b39db2256cd75fb60ab6b306a8eec8c18c84e3999f91373"
+    },
+    {
+      "id": "src/screens/operationlogscreen.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/screens/OperationLogScreen.tsx",
+        "plugin": "src/screens/OperationLogScreen.tsx"
+      },
+      "tests": [
+        "standalone:tests/OperationLogScreen.test.tsx",
+        "plugin:tests/OperationLogScreen.test.tsx"
+      ],
+      "sha256": "848a674368cbb81d33aab2a10693c20ec7e02202ccaf625f1a7f67e977a7291d"
+    },
+    {
+      "id": "src/screens/requestlogscreen.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/screens/RequestLogScreen.tsx",
+        "plugin": "src/screens/RequestLogScreen.tsx"
+      },
+      "tests": [
+        "standalone:tests/RequestLogPanel.test.tsx",
+        "plugin:tests/RequestLogPanel.test.tsx"
+      ],
+      "sha256": "a75f41662652a0d3fb9cdc4319536d5ef642ff91b66903c590cf275b6d73ce3f"
+    },
+    {
+      "id": "src/screens/skillsscreen.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/screens/SkillsScreen.tsx",
+        "plugin": "src/screens/SkillsScreen.tsx"
+      },
+      "tests": [
+        "standalone:tests/SkillsScreen.test.tsx",
+        "plugin:tests/SkillsScreen.test.tsx"
+      ],
+      "sha256": "7b07bc4bac67994bf123eea35c591dd6b9adef346a1ece34c9bd17d9d5349bfc"
+    },
+    {
+      "id": "src/screens/targetsscreen.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/screens/TargetsScreen.tsx",
+        "plugin": "src/screens/TargetsScreen.tsx"
+      },
+      "tests": [
+        "standalone:tests/TargetsScreen.test.tsx",
+        "plugin:tests/TargetsScreen.test.tsx"
+      ],
+      "sha256": "57dda6381231ec56a73f3298366bdce6811c0e83919224ee8546a1b2e7da3225"
+    },
+    {
+      "id": "tests/app/appshell.test.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "tests/app/AppShell.test.tsx",
+        "plugin": "tests/app/AppShell.test.tsx"
+      },
+      "tests": [
+        "standalone:tests/app/AppShell.test.tsx",
+        "plugin:tests/app/AppShell.test.tsx"
+      ],
+      "sha256": "e5cf7e164674194573c0b8c954db1ae2bacf0e0284998e6f6f2caf1b2485d00c"
+    },
+    {
+      "id": "tests/app/asynccleanup.test.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "tests/app/asyncCleanup.test.tsx",
+        "plugin": "tests/app/asyncCleanup.test.tsx"
+      },
+      "tests": [
+        "standalone:tests/app/asyncCleanup.test.tsx",
+        "plugin:tests/app/asyncCleanup.test.tsx"
+      ],
+      "sha256": "2c0667ad2bcb2ee711cc2f5586aa47baf977a2126d42a1c7228b5737d3416765"
+    },
+    {
+      "id": "tests/app/contributions.test.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "tests/app/contributions.test.ts",
+        "plugin": "tests/app/contributions.test.ts"
+      },
+      "tests": [
+        "standalone:tests/app/contributions.test.ts",
+        "plugin:tests/app/contributions.test.ts"
+      ],
+      "sha256": "949d41fcca04231d393e79ae701c0c2bcf9e85b8a6f74b3ef766d90e8503addc"
+    },
+    {
+      "id": "tests/app/corenavigation.test.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "tests/app/CoreNavigation.test.tsx",
+        "plugin": "tests/app/CoreNavigation.test.tsx"
+      },
+      "tests": [
+        "standalone:tests/app/CoreNavigation.test.tsx",
+        "plugin:tests/app/CoreNavigation.test.tsx"
+      ],
+      "sha256": "4788e08ae5b502338a55c99acc545f53c40a1ce243cc6d10e1b2177bce85d497"
+    },
+    {
+      "id": "tests/app/navigationtree.test.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "tests/app/NavigationTree.test.tsx",
+        "plugin": "tests/app/NavigationTree.test.tsx"
+      },
+      "tests": [
+        "standalone:tests/app/NavigationTree.test.tsx",
+        "plugin:tests/app/NavigationTree.test.tsx"
+      ],
+      "sha256": "b69c01a1dcb4c8923308f77e611484e13a041b488a506d995591de47ba3f91f6"
+    },
+    {
+      "id": "tests/app/screenboundary.test.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "tests/app/ScreenBoundary.test.tsx",
+        "plugin": "tests/app/ScreenBoundary.test.tsx"
+      },
+      "tests": [
+        "standalone:tests/app/ScreenBoundary.test.tsx",
+        "plugin:tests/app/ScreenBoundary.test.tsx"
+      ],
+      "sha256": "2a1929b92f4102bfc77ceedbaac04b3004f96aee5f29fe2d5f4fbfaab21b2ba8"
+    },
+    {
+      "id": "tests/app/settingscontributions.test.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "tests/app/SettingsContributions.test.tsx",
+        "plugin": "tests/app/SettingsContributions.test.tsx"
+      },
+      "tests": [
+        "standalone:tests/app/SettingsContributions.test.tsx",
+        "plugin:tests/app/SettingsContributions.test.tsx"
+      ],
+      "sha256": "69f987f8f6b464d71e143a7d420b53986a0bd6b35e5d995db3ee5577387d2cae"
+    },
+    {
+      "id": "tests/app/settingsupdates.test.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "tests/app/settingsUpdates.test.ts",
+        "plugin": "tests/app/settingsUpdates.test.ts"
+      },
+      "tests": [
+        "standalone:tests/app/settingsUpdates.test.ts",
+        "plugin:tests/app/settingsUpdates.test.ts"
+      ],
+      "sha256": "3e9ba7ff938ecd9a25e043bd28d813003f7fceaa9b864afff3e1222e764bc185"
+    },
+    {
+      "id": "tests/errorboundary.test.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "tests/ErrorBoundary.test.tsx",
+        "plugin": "tests/ErrorBoundary.test.tsx"
+      },
+      "tests": [
+        "standalone:tests/ErrorBoundary.test.tsx",
+        "plugin:tests/ErrorBoundary.test.tsx"
+      ],
+      "sha256": "88d46ed424e686ed8fce0fa17f4b1b115d33292221629002f64c43332b639c2a"
+    },
+    {
+      "id": "tests/imagegenerationscreen.test.tsx",
+      "kind": "shared",
+      "paths": {
+        "standalone": "tests/ImageGenerationScreen.test.tsx",
+        "plugin": "tests/ImageGenerationScreen.test.tsx"
+      },
+      "tests": [
+        "standalone:tests/ImageGenerationScreen.test.tsx",
+        "plugin:tests/ImageGenerationScreen.test.tsx"
+      ],
+      "sha256": "894cd4566f1a365c61fa3c445998e7f718f4dcf1c7f89768058e3148188ca7f7"
+    },
+    {
+      "id": "tests/lib/accountmodalities.test.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "tests/lib/accountModalities.test.ts",
+        "plugin": "tests/lib/accountModalities.test.ts"
+      },
+      "tests": [
+        "standalone:tests/lib/accountModalities.test.ts",
+        "plugin:tests/lib/accountModalities.test.ts"
+      ],
+      "sha256": "9199ee239d171170e6290f55a7ffd52f3d1afa854dacb3c7a4e56fd3ec993b50"
+    },
+    {
+      "id": "tests/modelpricing.test.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "tests/modelPricing.test.ts",
+        "plugin": "tests/modelPricing.test.ts"
+      },
+      "tests": [
+        "standalone:tests/modelPricing.test.ts",
+        "plugin:tests/modelPricing.test.ts"
+      ],
+      "sha256": "ee6626377c1c8ac79a764143fdb36747d87f51713d9f031cb03565dc5eacce01"
+    },
+    {
+      "id": "tests/routeproxymodels.test.ts",
+      "kind": "shared",
+      "paths": {
+        "standalone": "tests/routeProxyModels.test.ts",
+        "plugin": "tests/routeProxyModels.test.ts"
+      },
+      "tests": [
+        "standalone:tests/routeProxyModels.test.ts",
+        "plugin:tests/routeProxyModels.test.ts"
+      ],
+      "sha256": "26e1932e6b4f8d81bedc5eccefd7eb39c85eb861ffb89c41b1d49a9e06561262"
+    },
+    {
+      "id": "ts/lib/official-quota",
+      "kind": "shared",
+      "paths": {
+        "standalone": "src/lib/officialQuota.ts",
+        "plugin": "src/lib/officialQuota.ts"
+      },
+      "tests": [
+        "standalone:tests/officialQuota.test.ts",
+        "plugin:tests/officialQuota.test.ts",
+        "standalone:tests/AccountsScreen.test.tsx",
+        "plugin:tests/AccountsScreen.test.tsx"
+      ],
+      "sha256": "9551589e08c7df336a388d0f1c4181c42605a92fb5914ab95280f65abffa5e84"
+    }
+  ],
+  "boundaries": {
+    "standalone": {
+      "ts": {
+        "roots": [
+          "src/app",
+          "src/components/PipelineFlowEditor.tsx",
+          "src/components/accounts/CursorManualSetup.tsx",
+          "src/components/accounts/ModelPricingDialog.tsx",
+          "src/components/accounts/SupplierFilterMenu.tsx",
+          "src/components/accounts/SupplierFilterSelect.tsx",
+          "src/components/brand/AgentBrandMark.tsx",
+          "src/components/ui/ErrorBoundary.tsx",
+          "src/imagegen/ImageGenerationScreen.tsx",
+          "src/imagegen/api.ts",
+          "src/imagegen/types.ts",
+          "src/lib/accountModalities.ts",
+          "src/lib/agentClients.ts",
+          "src/lib/api/settingsUpdates.ts",
+          "src/lib/modelPricing.ts",
+          "src/lib/routePoolGroupLabel.ts",
+          "src/lib/routeProxyModels.ts",
+          "src/lib/transport/releaseSubscription.ts",
+          "src/lib/transport/types.ts",
+          "src/screens/AboutScreen.tsx",
+          "src/screens/BatchesScreen.tsx",
+          "src/screens/CryptoToolsScreen.tsx",
+          "src/screens/DashboardScreen.tsx",
+          "src/screens/ImportsScreen.tsx",
+          "src/screens/InsightsScreen.tsx",
+          "src/screens/McpScreen.tsx",
+          "src/screens/OcrScreen.tsx",
+          "src/screens/OperationLogScreen.tsx",
+          "src/screens/RequestLogScreen.tsx",
+          "src/screens/SkillsScreen.tsx",
+          "src/screens/TargetsScreen.tsx"
+        ],
+        "forbiddenPaths": [
+          "src/host",
+          "src/saas",
+          "vendor/otools-plugin-sdk",
+          "src/lib/transport/detect.ts",
+          "src/lib/transport/tauri-transport.ts",
+          "src/lib/transport/web-transport.ts"
+        ],
+        "forbiddenPackages": [
+          "otools-plugin-sdk",
+          "@tauri-apps/api",
+          "@tauri-apps/plugin-*"
+        ],
+        "ports": [
+          {
+            "path": "src/lib/api/client.ts",
+            "reason": "统一命令调用面",
+            "contractTest": "tests/transport/command-contract.test.ts"
+          },
+          {
+            "path": "src/lib/transport/index.ts",
+            "reason": "统一事件和调用接口",
+            "contractTest": "tests/transport/transport.test.ts"
+          },
+          {
+            "path": "src/lib/nativeUi.ts",
+            "reason": "文件对话框及窗口位置窄端口",
+            "contractTest": "tests/host/nativeUi.test.ts"
+          },
+          {
+            "path": "src/lib/openExternal.ts",
+            "reason": "系统外链窄端口",
+            "contractTest": "tests/lib/openExternal.test.ts"
+          }
+        ]
+      },
+      "rust": {
+        "roots": [
+          "src-tauri/src/database/repositories/route_group_migration.rs",
+          "src-tauri/src/services/core_runtime"
+        ],
+        "forbiddenModules": [
+          "crate::app_state",
+          "crate::core_runtime_host",
+          "crate::saas",
+          "crate::runtime",
+          "crate::desktop",
+          "crate::desktop_ui",
+          "crate::server",
+          "crate::terminal_manager",
+          "crate::services::web_service",
+          "tauri"
+        ]
+      }
+    },
+    "plugin": {
+      "ts": {
+        "roots": [
+          "src/app",
+          "src/components/PipelineFlowEditor.tsx",
+          "src/components/accounts/CursorManualSetup.tsx",
+          "src/components/accounts/ModelPricingDialog.tsx",
+          "src/components/accounts/SupplierFilterMenu.tsx",
+          "src/components/accounts/SupplierFilterSelect.tsx",
+          "src/components/brand/AgentBrandMark.tsx",
+          "src/components/ui/ErrorBoundary.tsx",
+          "src/imagegen/ImageGenerationScreen.tsx",
+          "src/imagegen/api.ts",
+          "src/imagegen/types.ts",
+          "src/lib/accountModalities.ts",
+          "src/lib/agentClients.ts",
+          "src/lib/api/settingsUpdates.ts",
+          "src/lib/modelPricing.ts",
+          "src/lib/routePoolGroupLabel.ts",
+          "src/lib/routeProxyModels.ts",
+          "src/lib/transport/releaseSubscription.ts",
+          "src/lib/transport/types.ts",
+          "src/screens/AboutScreen.tsx",
+          "src/screens/BatchesScreen.tsx",
+          "src/screens/CryptoToolsScreen.tsx",
+          "src/screens/DashboardScreen.tsx",
+          "src/screens/ImportsScreen.tsx",
+          "src/screens/InsightsScreen.tsx",
+          "src/screens/McpScreen.tsx",
+          "src/screens/OcrScreen.tsx",
+          "src/screens/OperationLogScreen.tsx",
+          "src/screens/RequestLogScreen.tsx",
+          "src/screens/SkillsScreen.tsx",
+          "src/screens/TargetsScreen.tsx"
+        ],
+        "forbiddenPaths": [
+          "src/host",
+          "src/saas",
+          "vendor/otools-plugin-sdk",
+          "src/lib/transport/detect.ts",
+          "src/lib/transport/tauri-transport.ts",
+          "src/lib/transport/web-transport.ts"
+        ],
+        "forbiddenPackages": [
+          "otools-plugin-sdk",
+          "@tauri-apps/api",
+          "@tauri-apps/plugin-*"
+        ],
+        "ports": [
+          {
+            "path": "src/lib/api/client.ts",
+            "reason": "统一命令调用面",
+            "contractTest": "tests/transport/otools-transport.test.ts"
+          },
+          {
+            "path": "src/lib/transport/index.ts",
+            "reason": "统一事件和调用接口",
+            "contractTest": "tests/transport/otools-transport.test.ts"
+          },
+          {
+            "path": "src/lib/nativeUi.ts",
+            "reason": "文件对话框及窗口位置窄端口",
+            "contractTest": "tests/host/nativeUi.test.ts"
+          },
+          {
+            "path": "src/lib/openExternal.ts",
+            "reason": "系统外链窄端口",
+            "contractTest": "tests/lib/openExternal.test.ts"
+          }
+        ]
+      },
+      "rust": {
+        "roots": [
+          "native/src/database/repositories/route_group_migration.rs",
+          "native/src/services/core_runtime"
+        ],
+        "forbiddenModules": [
+          "crate::app_state",
+          "crate::core_runtime_host",
+          "crate::saas",
+          "crate::runtime",
+          "crate::desktop",
+          "crate::desktop_ui",
+          "crate::server",
+          "crate::terminal_manager",
+          "crate::services::web_service",
+          "tauri"
+        ]
+      }
+    }
+  },
+  "baselineEvidence": {
+    "validation": "README.md",
+    "standalone": {
+      "head": "3d0369f277dfd8c0d9bef0ac8539e05c4112d217",
+      "dirty": true,
+      "files": {
+        "scripts/shared-core/boundaries.mjs": "0cbbeadbf723f6497b1953bb9d290a4fcdbb2a8c6709b3305ac8412c0f360048",
+        "scripts/shared-core/boundaries.test.mjs": "5a7c4f0d6095e0eb508c016eb75ac43dcc3578b9407a8fe2306ee63fd2cdc662",
+        "scripts/shared-core/check.mjs": "5260bb7b80ca73446296e022ffe18b01e9e24e56131d3b33d32f892240cd3028",
+        "scripts/shared-core/check.test.mjs": "8e55a38a796c866e199dfcd21cca31f10e0f9570e86895ffbe1eb1023b5d7918",
+        "scripts/shared-core/cli.mjs": "e1b2e12f9a18e86e9deca00516c1b263fdf6056ec1920cc574be4201eed888ed",
+        "scripts/shared-core/schema.mjs": "d3d31d38c89a537e6de2dff90e3654004a97457298179a3dd6280ab07dd97d51",
+        "scripts/shared-core/schema.test.mjs": "17f726183268099a6f71c5a1c60a58235477a58ac32b501d66e90967f40e9334",
+        "scripts/shared-core/snapshot.mjs": "6081571b066575b59806832958ad6da196256281a26a6e778fa07536cd3200b1",
+        "src-tauri/src/app_state.rs": "7ade8cf02f4d86a14dd1d5a94d3a7478e43f078d5f4b129946d8b617772c6bad",
+        "src-tauri/src/core/usage_history.rs": "fdcc9d8aac69290fd82211da9396cddd1364a97cf3ceafb6a87d2c16afc72334",
+        "src-tauri/src/core_runtime_host.rs": "78712b9711a778c2da8e08c258ae50bf5a670eba409d7cc6b107c99723a06b58",
+        "src-tauri/src/database/repositories/route_group_migration.rs": "3f5c46db9f3d4e67a58d2cb2bc9eb3b472cdcf225a542cbcb74f10cd9865272a",
+        "src-tauri/src/desktop.rs": "66de7b0f9edc6bc6b9c2afa162522c3acb573558e8cee290f62557b3334759c3",
+        "src-tauri/src/lib.rs": "d4ae16260aa61106e7d28b40de24fa83ef753926de01538e8bd642e3dd2f8ee4",
+        "src-tauri/src/models/platform.rs": "0a5f8c7c854e3e0171d02ae36c70850f0086b657f00d987a74b0555112c4bb4f",
+        "src-tauri/src/models/route_credential_transfer.rs": "e55dfd18c09ef4324c3dc79142ea26e58b14bbbfa80afaf1b119dc79231d0c23",
+        "src-tauri/src/paths.rs": "96435733570d569f155adf125fa37070480def40045e83a32c24d3a2c7059d06",
+        "src-tauri/src/server.rs": "dbb35838c442dbd0fde3e7cf967413a1fbc9a95799b40ea3f659dfe7a9a64f91",
+        "src-tauri/src/services/core_runtime/events.rs": "7271b483f9ba010d2a6febccb978a12f9b887d53e1bc306326790acad13ae4b0",
+        "src-tauri/src/services/core_runtime/lifecycle.rs": "1354a79b5f0993224c031c982a43c1d7734f8f50e91756fb4c5de87835063304",
+        "src-tauri/src/services/core_runtime/mod.rs": "2047d8c18d3e37d5a9973f97c90c3f4a3918d58a55e03f36603300298b81f050",
+        "src-tauri/src/services/core_runtime/prepare.rs": "24f45025ca29dc06e2753db0c444e74b9ba25dea42998131e29708122f4f06c9",
+        "src-tauri/src/services/core_runtime/tasks.rs": "ddabc9a1396f3a9439c3ce3a5875ac2f4832e937bfca9339655220952a9d921f",
+        "src-tauri/src/services/core_runtime/tests.rs": "b21ca1b6c18841d503189f62b899bbb5315d21cc93058fdfe1d619b4f335e531",
+        "src-tauri/src/services/pii_model/runtime.rs": "e96691a3a1037b9545940c069804857d3d6382826dc7c8d467b7644a4d94fbcb",
+        "src-tauri/src/services/proxy_service.rs": "e8ccbc911a22efe9fa94f7ae064db3c4d2aa57afad4eeae62c57a3121fc06681",
+        "src-tauri/src/services/route_credential_transfer_codec.rs": "0eba9f009b95bb11000cfdd3c2d600368decdac4eea279f0ddd62a5c8603630e",
+        "src-tauri/src/services/route_protocol_bridge/common.rs": "ec0c6179128dc767c99fecfb61a666c722290acd628511dc7e8148b60a9d9cf5",
+        "src-tauri/src/services/route_proxy_service.rs": "2ce9d463d884cc50e0138be62cd12594c541a35dd5e8facb0e075b49b73dea83",
+        "src-tauri/src/services/usage_response_body_cleanup_service.rs": "0df48a87abc1adbe46c72ff9240fb13cd3744971e9bf6763393a3f04fc031aab",
+        "src-tauri/src/services/usage_response_id_backfill_service.rs": "ba731db28cd708c93af9f38e43c44694edd325a8883285832bb31c46a3d99354",
+        "src-tauri/src/web/event_bridge.rs": "a44b66d7b18085597e0cf53937a86c5cc9447251eb184bccb1507b78f19e9736",
+        "src/App.tsx": "b08558a81e643d14256fa4bcb9402883afab8492d4962763ff62d9419504487f",
+        "src/ApplicationEntry.tsx": "8616463f41b75a26e97635db6ca9386402c53a9f9a359f1650b86e027b3c5c81",
+        "src/app/AppShell.tsx": "3b569be04c0944859f53552247e73aa4ef349433c5e5d923d92d616f78ed3dea",
+        "src/app/contributions.ts": "a9a130b3529e97d722e078f9b3ffa8b46a703a49184d66a7f65a1a082c47ce72",
+        "src/app/hostUiTypes.ts": "94ad0c12f8a57d88a0e9cc48035c1988cb4c1293a815cc0e8456b05fb45cefb5",
+        "src/app/navigation/NavigationItem.tsx": "08bd5959b74dfbb7f6b8fe2fbbf9ec4fb0b7e79ba8f12cca120468648e871722",
+        "src/app/navigation/NavigationTree.tsx": "9003b6c3ff08ac068d2e2d483aedc37c4926c9d3a69d7da870548d88ee1b8bc6",
+        "src/app/navigation/types.ts": "57d8154b776ff3c36a8e1bbb5320d7f9fc7b694bbf74bf2dca8a4de3bfebfc2c",
+        "src/app/navigation/useCoreNavigation.ts": "41eb5472bbf8a8374c2b3e2c1c0f2f901e46c5d194d01476e5bf7edcddce54f4",
+        "src/app/screens/CoreScreens.tsx": "48fcb5b183fd20ffae021e2f9cf7bc69c7d3302d96b536e6aaca2feb9cef901f",
+        "src/app/screens/ScreenBoundary.tsx": "808c3cadf33e6121fe8a128813ec14ed812a6c0713ed3ded1b092ba64e21fef7",
+        "src/app/screens/ScreenOutlet.tsx": "933c0d8d3e1036a16f9241622bd1dff55494d9e2b9984fa17ce121763b42d5c2",
+        "src/app/screens/assembleScreenContributions.ts": "3b450de9afc71343beb49d588a8c8b529e0434ff978e4ff4bcc2523f4d6bbc4e",
+        "src/app/settings/SettingsContributions.tsx": "fba03bf08a8e41738dd125b79b251d308ad554eb3cc6d9c4cb8caf9dea140061",
+        "src/app/validateContributions.ts": "98b9d83469345030e9bb5ff5c3bb3cc4071ce6aa23ba44342b6a91998e528f6e",
+        "src/components/PipelineFlowEditor.tsx": "1f1f777bdcd3d64e29ae17536b229bc4ae8d906d63d2d2e9f14278617e2164bf",
+        "src/components/accounts/CursorManualSetup.tsx": "b9ab4c21ad6e63ba367ca25d1a2c0f04d6e75d5fd50bc778db2c5ec0997f6e6a",
+        "src/components/accounts/ModelPricingDialog.tsx": "b405c9b3c16997edbe5691ac52fa88be06ef3b6cb2b10a8f16dbf8fbec5a2daf",
+        "src/components/accounts/RequestLogPanel.tsx": "2d93aa6bab08fa21fbe4cde145b9cddd7734cddd96c9476941347e1228eecfa7",
+        "src/components/accounts/SupplierFilterMenu.tsx": "81f15fda4a1fbe524e0380d69eb7ba2592c1eb1a8201e1fff5c31b69f45bde95",
+        "src/components/accounts/SupplierFilterSelect.tsx": "d73a5c88bca002b10446277f887ee2a139ebdf14ebb8871342e0cec987f9f6ec",
+        "src/components/brand/AgentBrandMark.tsx": "17fc40ef5d53412b242ab9ba8bc8816f0e0b40de2941939da9bdbf514b8a2dd2",
+        "src/components/layout/AppLayout.tsx": "b813110f0781a9acc2d00210818d21ec39c2f60b19caac0d059b76a1a0cf86e6",
+        "src/components/settings/PiiModelSettings.tsx": "2040777aac36d0c95695a0086716d431db76abc3afeca011f271c8be46fb8435",
+        "src/components/ui/ErrorBoundary.tsx": "de2eaa2413c8bd29576bfc2ec7e11b596f39aa11be2c2c9f96bd87099bec3058",
+        "src/host/ApplicationRoot.tsx": "3b9f6a0b517bd2c4db51dd1151e41c3a855b4bfe3a012dc2aca6de77a85f35b2",
+        "src/host/GeneralSettings.tsx": "99c1db617f4e98586db5af3fbabe49aa468f293e38f84a1ade31370098eacdfa",
+        "src/host/HostApp.tsx": "b9ebf00b5053f1bb79f197cf22893dbc68d8cf010f1cad7f7764c6a87846d33e",
+        "src/host/desktopUi.ts": "c8586bc508c9c3d6d7a3af0b6bf911899e7091ae65fdf03cc7417b1ae011706c",
+        "src/host/navigation.tsx": "bc169230e8e052cddc22912fc435d3518b84ccd408a323ed03639060dd2f481d",
+        "src/host/settings.tsx": "6c9f776f426a040e49a824ff12c0dca35797757e789f1be23b0cabadba400363",
+        "src/imagegen/ImageGenerationScreen.tsx": "dcdb6125f19b1e228610d015b43b7583bca2ff7cbffa3703e527c0d86905e24e",
+        "src/imagegen/api.ts": "8fbbced2c1b7452e16efc6d7c9bb8f2e82a6538a6421d021bc88b996d16a9513",
+        "src/imagegen/imagegen.css": "5b77b3dfe8840344735304ac77172ef09595fa7477c355679dc0740595c29af4",
+        "src/imagegen/types.ts": "527dab07050a505c31b099b7ae4e4d4a738eaa07b241499d9a4cd8c1998774b5",
+        "src/lib/accountModalities.ts": "7d4c3b588b83817ffaa1cac5b938f3e784d9ed60b08f982e4c553f795505b6db",
+        "src/lib/agentClients.ts": "007f9081c919857016e14f89699877936d8833a3f2a5a4927fc4a96fb3c3418a",
+        "src/lib/api/client.ts": "d59a75b53b860c795e21274c765df547f347c33e4117dbcced006bc3a8fcc3cd",
+        "src/lib/api/settingsUpdates.ts": "0fe18fd5ca5d5b07775d3197b4323c735b79bf45203a9734463fc9e2338974b5",
+        "src/lib/appVersion.ts": "5c0f7b6dba96bc77ed0bd1201a52b9d5e71552870f6b864bada61a82da23d39a",
+        "src/lib/modelPricing.ts": "5d27ad3ceb8cd2ce6469bcd40771797dfd6d4bac340fdd01d9ac055ebd07952e",
+        "src/lib/nativeUi.ts": "d2cd6b2a25f8f3bb400851d097e11c23a77ff4854f3b1a92526dfeaeb7e54fec",
+        "src/lib/openExternal.ts": "2fa67fa65e5283560d8dc0f32df3385feaf48ac4b81fd53140dfb712d11be441",
+        "src/lib/routePoolGroupLabel.ts": "6cab53159bef9078315f391b15ea272069a9963dacdc58df8fcec366a0fa8dc6",
+        "src/lib/routeProxyEndpoint.ts": "dffbf6f80a0ced0be215e5caa8bd9d46301032abfa05e618b0f8831e5340526e",
+        "src/lib/routeProxyModels.ts": "c76da2118a07a4302222d0fdbb7127fdc6ecc749f15ae67531f6d82618cdb67d",
+        "src/lib/transport/detect.ts": "afe4c76a80b011450b9d5c3b8c0f262a637d09b91aef3314f0ef09415a422f09",
+        "src/lib/transport/index.ts": "ab70d98514c251842264004a6f17adeb57ea7153c4765548bdfe66d83a11fc0d",
+        "src/lib/transport/releaseSubscription.ts": "7d7f4fbd618c102f973cebc61566201ba9b655ae5a95989ec6e90ea92aa41ddc",
+        "src/lib/transport/tauri-transport.ts": "f475f91f252e45b15583a21c27c3ed4238a8cb5fbe48b065083df45efc79614d",
+        "src/lib/transport/types.ts": "38a5b4598418f4401952ca381d707d84a58730359710a99eebfcc06931b9c458",
+        "src/lib/transport/web-transport.ts": "d4353d853e8a142c6b2da521aed484658dcbc55af5b7cd9060c72eed34f9ea8c",
+        "src/main.tsx": "da33c5fd9785ea33ef099f8ac7075e6ed64510c17f6aabaf25dbf78308edaec5",
+        "src/saas/contributions.tsx": "d91cba4bcc1089e64a175e3cbcfec24f0574244a02b6c69aed2beb536f9e466a",
+        "src/screens/AboutScreen.tsx": "8658eeeffa6be9e97c214ad438771f16a29d590621e34823e9f38c892388b626",
+        "src/screens/AccountsScreen.tsx": "5d7dceaf3b6bad26390b90b87e7b072e6a1808bf96ebdf8fd3a9ab687e6e0146",
+        "src/screens/BatchesScreen.tsx": "42300f9735b30d736e596455d593e637a2064b0cb939456ec71bed895880269f",
+        "src/screens/ClientSetupScreen.tsx": "e4b5acc1937ae881106d9918ce75aea95dc8df01e91f0fa3b46bcd88730b729f",
+        "src/screens/CodexChannelsScreen.tsx": "c1283677c75cc7a5da36c41afa1d990933618783e20f2872cda57017c99ec8ae",
+        "src/screens/CryptoToolsScreen.tsx": "8fbb7d2250d602077aeb66f39e71cbe2b4706bcb671afe2ff5ab6d8a40bc3d23",
+        "src/screens/DashboardScreen.tsx": "6e770c6a3a6789b820e0f99909f96003aa3fc51f28245832647053b9998cb450",
+        "src/screens/GatewayScreen.tsx": "97a52dc2ca29ae5a8312cd03a11e5d1cc8561ac9cc3bd3811ff30b900576aa93",
+        "src/screens/ImportsScreen.tsx": "dd130e2b3eff7724d6e216a9f7a260bcd6bb320e345f1b534859896a172741db",
+        "src/screens/InsightsScreen.tsx": "920ae3a85d83c3353285b25073e75a8563718bae1c5c8afb2cd04e94ef2e9412",
+        "src/screens/McpScreen.tsx": "a7362578ac5fc6602196c085c6d1a1bfe6c5870ffb16e5280d73b264a6eb1227",
+        "src/screens/OcrScreen.tsx": "9ba89613f0cb1f726b39db2256cd75fb60ab6b306a8eec8c18c84e3999f91373",
+        "src/screens/OperationLogScreen.tsx": "848a674368cbb81d33aab2a10693c20ec7e02202ccaf625f1a7f67e977a7291d",
+        "src/screens/RequestLogScreen.tsx": "a75f41662652a0d3fb9cdc4319536d5ef642ff91b66903c590cf275b6d73ce3f",
+        "src/screens/SessionsScreen.tsx": "178574ec757b944e4adea09c05e9fcd7580a82ff94eaf40406da25e1b367b818",
+        "src/screens/SettingsScreen.tsx": "02c45cc6f8247fa6482a973392245586a52cc84cd60802e3b399a4b40b5ec9cf",
+        "src/screens/SkillsScreen.tsx": "7b07bc4bac67994bf123eea35c591dd6b9adef346a1ece34c9bd17d9d5349bfc",
+        "src/screens/TargetsScreen.tsx": "57dda6381231ec56a73f3298366bdce6811c0e83919224ee8546a1b2e7da3225",
+        "src/screens/TrafficScreen.css": "7d732314780cff8b6d2b4cdb0727c1b625bd12fb43a5ff491b41246db3405cf4",
+        "src/screens/TrafficScreen.tsx": "f90cc8fb67bccecf5d934c742a7524e482b853ed3fce75543fb98ad84e7e3b98",
+        "src/screens/UpdatesScreen.tsx": "f1377ca4dec9a3942b1aeba9661d8b4bf103242091fc0fc1621ca359bd25e305",
+        "src/screens/VibeScreen.tsx": "fdc7433f487757e577c6eb7e21b426085dd2ab11d8b472943174defd66aea142",
+        "tests/ErrorBoundary.test.tsx": "88d46ed424e686ed8fce0fa17f4b1b115d33292221629002f64c43332b639c2a",
+        "tests/ImageGenerationScreen.test.tsx": "894cd4566f1a365c61fa3c445998e7f718f4dcf1c7f89768058e3148188ca7f7",
+        "tests/app/AppShell.test.tsx": "e5cf7e164674194573c0b8c954db1ae2bacf0e0284998e6f6f2caf1b2485d00c",
+        "tests/app/CoreNavigation.test.tsx": "4788e08ae5b502338a55c99acc545f53c40a1ce243cc6d10e1b2177bce85d497",
+        "tests/app/NavigationTree.test.tsx": "b69c01a1dcb4c8923308f77e611484e13a041b488a506d995591de47ba3f91f6",
+        "tests/app/ScreenBoundary.test.tsx": "2a1929b92f4102bfc77ceedbaac04b3004f96aee5f29fe2d5f4fbfaab21b2ba8",
+        "tests/app/SettingsContributions.test.tsx": "69f987f8f6b464d71e143a7d420b53986a0bd6b35e5d995db3ee5577387d2cae",
+        "tests/app/asyncCleanup.test.tsx": "2c0667ad2bcb2ee711cc2f5586aa47baf977a2126d42a1c7228b5737d3416765",
+        "tests/app/contributions.test.ts": "949d41fcca04231d393e79ae701c0c2bcf9e85b8a6f74b3ef766d90e8503addc",
+        "tests/app/settingsUpdates.test.ts": "3e9ba7ff938ecd9a25e043bd28d813003f7fceaa9b864afff3e1222e764bc185",
+        "tests/lib/accountModalities.test.ts": "9199ee239d171170e6290f55a7ffd52f3d1afa854dacb3c7a4e56fd3ec993b50",
+        "tests/modelPricing.test.ts": "ee6626377c1c8ac79a764143fdb36747d87f51713d9f031cb03565dc5eacce01",
+        "tests/routeProxyModels.test.ts": "26e1932e6b4f8d81bedc5eccefd7eb39c85eb861ffb89c41b1d49a9e06561262",
+        "src/lib/officialQuota.ts": "9551589e08c7df336a388d0f1c4181c42605a92fb5914ab95280f65abffa5e84"
+      }
+    },
+    "plugin": {
+      "head": "306758b39d33c25bf3e12b70aefa4a3f0f9724ad",
+      "dirty": true,
+      "files": {
+        "native/src/app_state.rs": "9f722c1500ed392d83a9472a86bd88ddcf7c82fa1992092a8d0ffd08a20de7ad",
+        "native/src/core/usage_history.rs": "fdcc9d8aac69290fd82211da9396cddd1364a97cf3ceafb6a87d2c16afc72334",
+        "native/src/core_runtime_host.rs": "0d713f54c5577ced1e5ce486267f9b87d44d21f2e0548000c2ff4d2f2f9fb459",
+        "native/src/database/repositories/route_group_migration.rs": "3f5c46db9f3d4e67a58d2cb2bc9eb3b472cdcf225a542cbcb74f10cd9865272a",
+        "native/src/lib.rs": "cfd0c0e1418638b1b7e7c5c21691d18a5d47265f1d16a5e7c7732d0d23501b99",
+        "native/src/models/platform.rs": "0a5f8c7c854e3e0171d02ae36c70850f0086b657f00d987a74b0555112c4bb4f",
+        "native/src/models/route_credential_transfer.rs": "07f4a6539e99977d031043c841dfce9908a3d415fc99c6ba27cc645c3ef3e428",
+        "native/src/paths.rs": "cc12ebefdb6a84d347d29d9006ecd3e84233dcf1cdd67ea339f5cf1c7e80b5c7",
+        "native/src/runtime.rs": "ccaaa56c5bf6016a3d481bd6c10653e683bb34c4e9e071f93274229bee121aad",
+        "native/src/services/core_runtime/events.rs": "7271b483f9ba010d2a6febccb978a12f9b887d53e1bc306326790acad13ae4b0",
+        "native/src/services/core_runtime/lifecycle.rs": "1354a79b5f0993224c031c982a43c1d7734f8f50e91756fb4c5de87835063304",
+        "native/src/services/core_runtime/mod.rs": "2047d8c18d3e37d5a9973f97c90c3f4a3918d58a55e03f36603300298b81f050",
+        "native/src/services/core_runtime/prepare.rs": "24f45025ca29dc06e2753db0c444e74b9ba25dea42998131e29708122f4f06c9",
+        "native/src/services/core_runtime/tasks.rs": "ddabc9a1396f3a9439c3ce3a5875ac2f4832e937bfca9339655220952a9d921f",
+        "native/src/services/core_runtime/tests.rs": "b21ca1b6c18841d503189f62b899bbb5315d21cc93058fdfe1d619b4f335e531",
+        "native/src/services/pii_model/runtime.rs": "811d6cf1d59e01452d87e8566b90b75db01d2cfdb77d68054568fad70c018c6e",
+        "native/src/services/proxy_service.rs": "02c6ee64ba8ec3471a3c0a7f86792254ee6cd861b990b2ac22300c3ef4997961",
+        "native/src/services/route_credential_transfer_codec.rs": "0eba9f009b95bb11000cfdd3c2d600368decdac4eea279f0ddd62a5c8603630e",
+        "native/src/services/route_protocol_bridge/common.rs": "ec0c6179128dc767c99fecfb61a666c722290acd628511dc7e8148b60a9d9cf5",
+        "native/src/services/route_proxy_service.rs": "850cb72e4356b8f1b747dd9ffdf1eff3a618665f7b178c4b14649adca3c5cd28",
+        "native/src/services/usage_response_body_cleanup_service.rs": "0df48a87abc1adbe46c72ff9240fb13cd3744971e9bf6763393a3f04fc031aab",
+        "native/src/services/usage_response_id_backfill_service.rs": "ba731db28cd708c93af9f38e43c44694edd325a8883285832bb31c46a3d99354",
+        "native/src/web/event_bridge.rs": "236d881ba6ad0300d07f37bcd0752259b64e3bd093dfca14fcd4e3caa079c155",
+        "scripts/shared-core/boundaries.mjs": "0cbbeadbf723f6497b1953bb9d290a4fcdbb2a8c6709b3305ac8412c0f360048",
+        "scripts/shared-core/boundaries.test.mjs": "5a7c4f0d6095e0eb508c016eb75ac43dcc3578b9407a8fe2306ee63fd2cdc662",
+        "scripts/shared-core/check.mjs": "5260bb7b80ca73446296e022ffe18b01e9e24e56131d3b33d32f892240cd3028",
+        "scripts/shared-core/check.test.mjs": "8e55a38a796c866e199dfcd21cca31f10e0f9570e86895ffbe1eb1023b5d7918",
+        "scripts/shared-core/cli.mjs": "e1b2e12f9a18e86e9deca00516c1b263fdf6056ec1920cc574be4201eed888ed",
+        "scripts/shared-core/schema.mjs": "d3d31d38c89a537e6de2dff90e3654004a97457298179a3dd6280ab07dd97d51",
+        "scripts/shared-core/schema.test.mjs": "17f726183268099a6f71c5a1c60a58235477a58ac32b501d66e90967f40e9334",
+        "scripts/shared-core/snapshot.mjs": "6081571b066575b59806832958ad6da196256281a26a6e778fa07536cd3200b1",
+        "src/App.tsx": "b08558a81e643d14256fa4bcb9402883afab8492d4962763ff62d9419504487f",
+        "src/ApplicationEntry.tsx": "443a14567f3656d1e4c305e3555190a9eb379afad6bb1a3222d4770a2abb76bc",
+        "src/app/AppShell.tsx": "3b569be04c0944859f53552247e73aa4ef349433c5e5d923d92d616f78ed3dea",
+        "src/app/contributions.ts": "a9a130b3529e97d722e078f9b3ffa8b46a703a49184d66a7f65a1a082c47ce72",
+        "src/app/hostUiTypes.ts": "94ad0c12f8a57d88a0e9cc48035c1988cb4c1293a815cc0e8456b05fb45cefb5",
+        "src/app/navigation/NavigationItem.tsx": "08bd5959b74dfbb7f6b8fe2fbbf9ec4fb0b7e79ba8f12cca120468648e871722",
+        "src/app/navigation/NavigationTree.tsx": "9003b6c3ff08ac068d2e2d483aedc37c4926c9d3a69d7da870548d88ee1b8bc6",
+        "src/app/navigation/types.ts": "57d8154b776ff3c36a8e1bbb5320d7f9fc7b694bbf74bf2dca8a4de3bfebfc2c",
+        "src/app/navigation/useCoreNavigation.ts": "41eb5472bbf8a8374c2b3e2c1c0f2f901e46c5d194d01476e5bf7edcddce54f4",
+        "src/app/screens/CoreScreens.tsx": "48fcb5b183fd20ffae021e2f9cf7bc69c7d3302d96b536e6aaca2feb9cef901f",
+        "src/app/screens/ScreenBoundary.tsx": "808c3cadf33e6121fe8a128813ec14ed812a6c0713ed3ded1b092ba64e21fef7",
+        "src/app/screens/ScreenOutlet.tsx": "933c0d8d3e1036a16f9241622bd1dff55494d9e2b9984fa17ce121763b42d5c2",
+        "src/app/screens/assembleScreenContributions.ts": "3b450de9afc71343beb49d588a8c8b529e0434ff978e4ff4bcc2523f4d6bbc4e",
+        "src/app/settings/SettingsContributions.tsx": "fba03bf08a8e41738dd125b79b251d308ad554eb3cc6d9c4cb8caf9dea140061",
+        "src/app/validateContributions.ts": "98b9d83469345030e9bb5ff5c3bb3cc4071ce6aa23ba44342b6a91998e528f6e",
+        "src/components/PipelineFlowEditor.tsx": "1f1f777bdcd3d64e29ae17536b229bc4ae8d906d63d2d2e9f14278617e2164bf",
+        "src/components/accounts/CursorManualSetup.tsx": "b9ab4c21ad6e63ba367ca25d1a2c0f04d6e75d5fd50bc778db2c5ec0997f6e6a",
+        "src/components/accounts/ModelPricingDialog.tsx": "b405c9b3c16997edbe5691ac52fa88be06ef3b6cb2b10a8f16dbf8fbec5a2daf",
+        "src/components/accounts/RequestLogPanel.tsx": "50a891d10cff73664e4670ad7d95cb8c24e379387658b5f3fcf109eb43e61259",
+        "src/components/accounts/SupplierFilterMenu.tsx": "81f15fda4a1fbe524e0380d69eb7ba2592c1eb1a8201e1fff5c31b69f45bde95",
+        "src/components/accounts/SupplierFilterSelect.tsx": "d73a5c88bca002b10446277f887ee2a139ebdf14ebb8871342e0cec987f9f6ec",
+        "src/components/brand/AgentBrandMark.tsx": "17fc40ef5d53412b242ab9ba8bc8816f0e0b40de2941939da9bdbf514b8a2dd2",
+        "src/components/layout/AppLayout.tsx": "453bd379ae3a46e7ce6b52397c2aa4e28c33d9df6cfe8212c9b52aa3e675de71",
+        "src/components/settings/PiiModelSettings.tsx": "2c5894c79ade88b8e7605af7435064520b88b7737c79d0ac5235397417d0c18b",
+        "src/components/ui/ErrorBoundary.tsx": "de2eaa2413c8bd29576bfc2ec7e11b596f39aa11be2c2c9f96bd87099bec3058",
+        "src/host/HostApp.tsx": "4ba57206be1212de6404ad1542a900518aa651b6698a354604e16cc5ef8ac060",
+        "src/host/navigation.tsx": "3a3d55f3fc5760e2a05f0eefed172b6346dc83619592e4e6f62081ea35a25ff0",
+        "src/host/settings.tsx": "b0bdbe570894665a12421e28daae390fbde22a87cd1be2840d8dc29933c6058d",
+        "src/imagegen/ImageGenerationScreen.tsx": "dcdb6125f19b1e228610d015b43b7583bca2ff7cbffa3703e527c0d86905e24e",
+        "src/imagegen/api.ts": "8fbbced2c1b7452e16efc6d7c9bb8f2e82a6538a6421d021bc88b996d16a9513",
+        "src/imagegen/imagegen.css": "5b77b3dfe8840344735304ac77172ef09595fa7477c355679dc0740595c29af4",
+        "src/imagegen/types.ts": "527dab07050a505c31b099b7ae4e4d4a738eaa07b241499d9a4cd8c1998774b5",
+        "src/lib/accountModalities.ts": "7d4c3b588b83817ffaa1cac5b938f3e784d9ed60b08f982e4c553f795505b6db",
+        "src/lib/agentClients.ts": "007f9081c919857016e14f89699877936d8833a3f2a5a4927fc4a96fb3c3418a",
+        "src/lib/api/client.ts": "834f59584a870fbee8a4547847348bea38190afca83ef6ad96f031d911ae7fb7",
+        "src/lib/api/settingsUpdates.ts": "0fe18fd5ca5d5b07775d3197b4323c735b79bf45203a9734463fc9e2338974b5",
+        "src/lib/appVersion.ts": "601082b53de96296a3fe5909490593b478c7ef7094bf503bd5e1a78db2b60980",
+        "src/lib/modelPricing.ts": "5d27ad3ceb8cd2ce6469bcd40771797dfd6d4bac340fdd01d9ac055ebd07952e",
+        "src/lib/nativeUi.ts": "dbb10c87d761f7b0086a668040d10d80032050f466e136e78af328bea41c4c9c",
+        "src/lib/openExternal.ts": "2fa67fa65e5283560d8dc0f32df3385feaf48ac4b81fd53140dfb712d11be441",
+        "src/lib/routePoolGroupLabel.ts": "6cab53159bef9078315f391b15ea272069a9963dacdc58df8fcec366a0fa8dc6",
+        "src/lib/routeProxyEndpoint.ts": "828a8ca71024ee42e15bb589f472145794bdee0efc1e4855cf2878f3d93f7592",
+        "src/lib/routeProxyModels.ts": "c76da2118a07a4302222d0fdbb7127fdc6ecc749f15ae67531f6d82618cdb67d",
+        "src/lib/transport/index.ts": "fd21ad06fe85448991efc8dab76dd45047f89b50a15e2ce25623d69e0cd0872c",
+        "src/lib/transport/releaseSubscription.ts": "7d7f4fbd618c102f973cebc61566201ba9b655ae5a95989ec6e90ea92aa41ddc",
+        "src/lib/transport/types.ts": "38a5b4598418f4401952ca381d707d84a58730359710a99eebfcc06931b9c458",
+        "src/main.tsx": "f524f8c491abb51800b7e12659ab1452ca25cd3020518f22a0939994d59decfe",
+        "src/screens/AboutScreen.tsx": "8658eeeffa6be9e97c214ad438771f16a29d590621e34823e9f38c892388b626",
+        "src/screens/AccountsScreen.tsx": "9bdb199dca8993ba1310b77aa20c45b45a8ac2b8590d292ceea4638ba625ab40",
+        "src/screens/BatchesScreen.tsx": "42300f9735b30d736e596455d593e637a2064b0cb939456ec71bed895880269f",
+        "src/screens/ClientSetupScreen.tsx": "3fc73fa7e123a99daf27ac10aad2dbfdf6f4fb7b769b3250cebe30650356d747",
+        "src/screens/CodexChannelsScreen.tsx": "84d948cd9a905ed574502a27cc15d2d1365b192a6c0b3fbf654515f0d0c00164",
+        "src/screens/CryptoToolsScreen.tsx": "8fbb7d2250d602077aeb66f39e71cbe2b4706bcb671afe2ff5ab6d8a40bc3d23",
+        "src/screens/DashboardScreen.tsx": "6e770c6a3a6789b820e0f99909f96003aa3fc51f28245832647053b9998cb450",
+        "src/screens/GatewayScreen.tsx": "a3a9cdafa50fa1f2832f826eae7b90912f9d90104b7153eb507f216c0cd93ea1",
+        "src/screens/ImportsScreen.tsx": "dd130e2b3eff7724d6e216a9f7a260bcd6bb320e345f1b534859896a172741db",
+        "src/screens/InsightsScreen.tsx": "920ae3a85d83c3353285b25073e75a8563718bae1c5c8afb2cd04e94ef2e9412",
+        "src/screens/McpScreen.tsx": "a7362578ac5fc6602196c085c6d1a1bfe6c5870ffb16e5280d73b264a6eb1227",
+        "src/screens/OcrScreen.tsx": "9ba89613f0cb1f726b39db2256cd75fb60ab6b306a8eec8c18c84e3999f91373",
+        "src/screens/OperationLogScreen.tsx": "848a674368cbb81d33aab2a10693c20ec7e02202ccaf625f1a7f67e977a7291d",
+        "src/screens/RequestLogScreen.tsx": "a75f41662652a0d3fb9cdc4319536d5ef642ff91b66903c590cf275b6d73ce3f",
+        "src/screens/SessionsScreen.tsx": "1efcafacd3c36dfeedde576426edf56fe9bb3c93cc7cf01ed4d4266fa7a6af8e",
+        "src/screens/SettingsScreen.tsx": "9f3b239bee7a6240f9a20297189c9fcacced3d875f4d0f0b0066639a113eee15",
+        "src/screens/SkillsScreen.tsx": "7b07bc4bac67994bf123eea35c591dd6b9adef346a1ece34c9bd17d9d5349bfc",
+        "src/screens/TargetsScreen.tsx": "57dda6381231ec56a73f3298366bdce6811c0e83919224ee8546a1b2e7da3225",
+        "src/screens/TrafficScreen.css": "4a9e5dcc2cdb5eacecaa46ea48eb9d20d0fa7d863c47d44aae4f9f82ee092f74",
+        "src/screens/TrafficScreen.tsx": "bbc059aea6abd695ef7fc673601a93db7bb80bc5c2cc6d7175dee8d6e8914d06",
+        "tests/ErrorBoundary.test.tsx": "88d46ed424e686ed8fce0fa17f4b1b115d33292221629002f64c43332b639c2a",
+        "tests/ImageGenerationScreen.test.tsx": "894cd4566f1a365c61fa3c445998e7f718f4dcf1c7f89768058e3148188ca7f7",
+        "tests/app/AppShell.test.tsx": "e5cf7e164674194573c0b8c954db1ae2bacf0e0284998e6f6f2caf1b2485d00c",
+        "tests/app/CoreNavigation.test.tsx": "4788e08ae5b502338a55c99acc545f53c40a1ce243cc6d10e1b2177bce85d497",
+        "tests/app/NavigationTree.test.tsx": "b69c01a1dcb4c8923308f77e611484e13a041b488a506d995591de47ba3f91f6",
+        "tests/app/ScreenBoundary.test.tsx": "2a1929b92f4102bfc77ceedbaac04b3004f96aee5f29fe2d5f4fbfaab21b2ba8",
+        "tests/app/SettingsContributions.test.tsx": "69f987f8f6b464d71e143a7d420b53986a0bd6b35e5d995db3ee5577387d2cae",
+        "tests/app/asyncCleanup.test.tsx": "2c0667ad2bcb2ee711cc2f5586aa47baf977a2126d42a1c7228b5737d3416765",
+        "tests/app/contributions.test.ts": "949d41fcca04231d393e79ae701c0c2bcf9e85b8a6f74b3ef766d90e8503addc",
+        "tests/app/settingsUpdates.test.ts": "3e9ba7ff938ecd9a25e043bd28d813003f7fceaa9b864afff3e1222e764bc185",
+        "tests/lib/accountModalities.test.ts": "9199ee239d171170e6290f55a7ffd52f3d1afa854dacb3c7a4e56fd3ec993b50",
+        "tests/modelPricing.test.ts": "ee6626377c1c8ac79a764143fdb36747d87f51713d9f031cb03565dc5eacce01",
+        "tests/routeProxyModels.test.ts": "26e1932e6b4f8d81bedc5eccefd7eb39c85eb861ffb89c41b1d49a9e06561262",
+        "src/lib/officialQuota.ts": "9551589e08c7df336a388d0f1c4181c42605a92fb5914ab95280f65abffa5e84"
+      }
+    }
+  }
+}
