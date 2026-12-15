@@ -3,6 +3,8 @@ import type { Unsubscribe } from "../lib/transport/types";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { createPortal } from "react-dom";
+import { useI18n } from "../lib/i18n";
+import { routePoolGroupLabel } from "../lib/routePoolGroupLabel";
 import { officialQuotaDisplay } from "../lib/officialQuota";
 import { AccountStatsPopover } from "../components/accounts/AccountStatsPopover";
 import { SupplierFilterSelect, supplierFilterClassName } from "../components/accounts/SupplierFilterSelect";
@@ -3128,6 +3130,7 @@ export function AccountsScreen({
   modality,
   toolbarLeading,
 }: AccountsScreenProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const builtinCatalogQuery = useQuery({ queryKey: ["builtin-plugins"], queryFn: builtinPluginList });
   const packCatalogQuery = useQuery({ queryKey: ["plugin-packs"], queryFn: pluginPackList });
@@ -7021,7 +7024,7 @@ export function AccountsScreen({
                     <option value="">移动到分组</option>
                     {routePoolGroups.map((group) => (
                       <option key={group.id} value={group.id}>
-                        {group.name}
+                        {routePoolGroupLabel(group, routePoolGroups, t)}
                       </option>
                     ))}
                   </select>
@@ -7839,10 +7842,11 @@ export function AccountsScreen({
         >
           <div aria-label="账号分组" className="flex h-7 max-w-[65%] shrink-0 items-center gap-0.5 overflow-x-auto rounded-lg border border-stone-200 bg-white p-0.5 shadow-sm" role="group">
             {routePoolGroups.map((group) => {
+              const label = routePoolGroupLabel(group, routePoolGroups, t);
               const selected = group.id === selectedGroupId;
               return (
                 <button
-                  aria-label={`${group.name}${group.is_active ? "，当前激活" : ""}`}
+                  aria-label={`${label}${group.is_active ? "，当前激活" : ""}`}
                   aria-pressed={selected}
                   className={`relative inline-flex h-6 shrink-0 items-center justify-center rounded-md px-1.5 text-[11px] font-semibold motion-control ${selected ? "bg-stone-900 text-white shadow-sm" : "text-stone-600 hover:bg-stone-100"}`}
                   key={group.id}
@@ -7857,10 +7861,10 @@ export function AccountsScreen({
                       openGroupEditor(group);
                     }
                   }}
-                  title={`${group.name} · ${group.account_count} 个账号${group.is_internal ? " · 内部" : ""}${group.is_active ? " · 当前承接普通路由" : ""}（右键编辑）`}
+                  title={`${label} · ${group.account_count} 个账号${group.is_internal ? " · 内部" : ""}${group.is_active ? " · 当前承接普通路由" : ""}（右键编辑）`}
                   type="button"
                 >
-                  <span className="whitespace-nowrap">{group.name}</span>
+                  <span className="whitespace-nowrap">{label}</span>
                   {group.is_active ? (
                     <span aria-hidden="true" className="ml-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400 ring-1 ring-amber-500/40" data-testid="active-route-group-dot" />
                   ) : null}

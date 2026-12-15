@@ -7,6 +7,7 @@ const STORAGE_KEY = "ai-switch.language";
 const defaultLanguage: Language = "zh-CN";
 
 const en = {
+  "accounts.legacyClaudeGroup": "Legacy Claude group",
   "accounts.brotliCompression.label": "Brotli request compression",
   "accounts.brotliCompression.auto": "Auto (default)",
   "accounts.brotliCompression.on": "On",
@@ -987,6 +988,7 @@ const en = {
 } as const;
 
 const zh = {
+  "accounts.legacyClaudeGroup": "旧 Claude 分组",
   "accounts.brotliCompression.label": "Brotli 请求压缩",
   "accounts.brotliCompression.auto": "自动（默认）",
   "accounts.brotliCompression.on": "开启",

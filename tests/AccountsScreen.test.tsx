@@ -2308,6 +2308,29 @@ describe("AccountsScreen", () => {
     expect(emptyState).toHaveClass("flex-1", "items-center", "justify-center");
   });
 
+  it("distinguishes a retained legacy Claude default without changing its saved name", async () => {
+    const groups = routePoolGroupsFixture();
+    groups.push({ ...groups[0], id: "claude-default", account_count: 0, is_active: false });
+    vi.mocked(getRoutePool).mockImplementation(async (platform, groupId) => ({
+      platform,
+      groups,
+      group_id: groupId ?? "codex-default",
+      active_group_id: "codex-default",
+      account_ids: [],
+      model_mode: "aggregate",
+      baseline_models: [],
+      default_baseline_models: [],
+      stats: statsFixture(),
+    }));
+    renderScreen("codex", "in_pool");
+
+    const footer = screen.getByTestId("account-workspace-status-bar");
+    expect(await within(footer).findByRole("button", { name: "默认组，当前激活" })).toBeInTheDocument();
+    const legacy = await within(footer).findByRole("button", { name: /默认组 · (旧 Claude 分组|Legacy Claude group)/ });
+    fireEvent.contextMenu(legacy);
+    expect(within(screen.getByRole("dialog", { name: "编辑分组" })).getByLabelText("分组名称")).toHaveValue("默认组");
+  });
+
   it("renders dynamic groups and supports creation, editing, and moving accounts", async () => {
     poolStateByPlatform.set("codex", ["cred-official-1"]);
     renderScreen("codex", "in_pool");
