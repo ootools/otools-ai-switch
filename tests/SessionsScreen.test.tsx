@@ -91,6 +91,25 @@ describe("SessionsScreen", () => {
     expect(detailPane).toHaveClass("hidden");
   });
 
+  it("renders transcript Markdown without executing HTML or linking unsafe URLs", async () => {
+    vi.mocked(getSessionMessages).mockResolvedValue([
+      {
+        role: "assistant",
+        content: "**formatted**\n\n- first item\n- second item\n\n```ts\nconst answer = 42;\n```\n\n[unsafe](javascript:alert) <img src=x onerror=alert(1)>",
+        ts: 1_700_000_010,
+      },
+    ]);
+    const { container } = renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: /D:\/repo\/ai-switch/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /布局修复会话/ }));
+    expect((await screen.findByText("formatted")).tagName).toBe("STRONG");
+    expect(screen.getByText("first item").tagName).toBe("LI");
+    expect(screen.getByText("const answer = 42;").tagName).toBe("CODE");
+    expect(screen.queryByRole("link", { name: "unsafe" })).not.toBeInTheDocument();
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText(/<img src=x onerror=alert/)).toBeInTheDocument();
+  });
+
   it("opens quick navigation from its button and closes it with Escape", async () => {
     renderScreen();
 
