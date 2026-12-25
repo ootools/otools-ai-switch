@@ -147,6 +147,8 @@ const TERRA_REASONING_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max
 /// 400s before the user can change anything.
 const GPT_6_1_SOL_REASONING_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const GPT_6_2_REASONING_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+const GPT_6_3_4_ASTRA_REASONING_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
+const GPT_6_3_SOL_REASONING_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const LUNA_REASONING_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const GPT_55_REASONING_LEVELS: &[&str] = &["low", "medium", "high", "xhigh"];
 const DEFAULT_REASONING_LEVELS: &[&str] = &["low", "medium", "high"];
@@ -166,6 +168,8 @@ pub(crate) fn baseline_reasoning_levels(model: &str) -> Option<&'static [&'stati
         "gpt-6-astra" => Some(GPT_6_ASTRA_REASONING_LEVELS),
         "gpt-6.1-sol" => Some(GPT_6_1_SOL_REASONING_LEVELS),
         "gpt-6.2-astra" | "gpt-6.2-sol" => Some(GPT_6_2_REASONING_LEVELS),
+        "gpt-6.3-astra" | "gpt-6.4-astra" => Some(GPT_6_3_4_ASTRA_REASONING_LEVELS),
+        "gpt-6.3-sol" => Some(GPT_6_3_SOL_REASONING_LEVELS),
         "gpt-5.6-sol" => Some(SOL_REASONING_LEVELS),
         "gpt-5.6-terra" => Some(TERRA_REASONING_LEVELS),
         "gpt-5.6-luna" => Some(LUNA_REASONING_LEVELS),
@@ -284,6 +288,9 @@ const CODEX_BASELINE_CONTEXT_WINDOWS: &[(&str, u32)] = &[
     ("gpt-6.1-sol", CODEX_ONE_M_CONTEXT_WINDOW),
     ("gpt-6.2-astra", CODEX_ONE_M_CONTEXT_WINDOW),
     ("gpt-6.2-sol", CODEX_ONE_M_CONTEXT_WINDOW),
+    ("gpt-6.3-astra", CODEX_ONE_M_CONTEXT_WINDOW),
+    ("gpt-6.3-sol", CODEX_ONE_M_CONTEXT_WINDOW),
+    ("gpt-6.4-astra", CODEX_ONE_M_CONTEXT_WINDOW),
     ("gpt-5.6-sol", 272_000),
     ("gpt-5.6-terra", 272_000),
     ("gpt-5.6-luna", 272_000),
@@ -1147,6 +1154,9 @@ fn default_client_models(platform: &str) -> &'static [&'static str] {
             "gpt-6-astra",
             "gpt-6.2-astra",
             "gpt-6.2-sol",
+            "gpt-6.3-astra",
+            "gpt-6.3-sol",
+            "gpt-6.4-astra",
             "gpt-5.6-sol",
             "gpt-5.6-terra",
             "gpt-5.6-luna",
@@ -1486,6 +1496,9 @@ mod tests {
                 "gpt-6-astra",
                 "gpt-6.2-astra",
                 "gpt-6.2-sol",
+                "gpt-6.3-astra",
+                "gpt-6.3-sol",
+                "gpt-6.4-astra",
                 "gpt-5.6-sol",
                 "gpt-5.6-terra",
                 "gpt-5.6-luna",
@@ -1528,7 +1541,7 @@ mod tests {
             &["low", "medium", "high", "xhigh", "max", "ultra"]
         );
 
-        for model in ["gpt-6.2-astra", "gpt-6.2-sol"] {
+        for model in ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-sol"] {
             let profile = codex_reasoning_profile(model);
             assert_eq!(
                 profile.levels,
@@ -1543,6 +1556,25 @@ mod tests {
                     .filter_map(|level| level["effort"].as_str())
                     .collect::<Vec<_>>(),
                 vec!["low", "medium", "high", "xhigh", "max"],
+                "model={model}"
+            );
+        }
+
+        for model in ["gpt-6.3-astra", "gpt-6.4-astra"] {
+            let profile = codex_reasoning_profile(model);
+            assert_eq!(
+                profile.levels,
+                &["low", "medium", "high", "xhigh", "max", "ultra"],
+                "model={model}"
+            );
+            let (levels, default_level) = codex_reasoning_metadata(model, None);
+            assert_eq!(default_level, "ultra", "model={model}");
+            assert_eq!(
+                levels
+                    .iter()
+                    .filter_map(|level| level["effort"].as_str())
+                    .collect::<Vec<_>>(),
+                vec!["low", "medium", "high", "xhigh", "max", "ultra"],
                 "model={model}"
             );
         }
@@ -1716,6 +1748,9 @@ mod tests {
                 "gpt-6-astra",
                 "gpt-6.2-astra",
                 "gpt-6.2-sol",
+                "gpt-6.3-astra",
+                "gpt-6.3-sol",
+                "gpt-6.4-astra",
                 "gpt-5.6-sol",
                 "gpt-5.6-terra",
                 "gpt-5.6-luna",
@@ -2248,7 +2283,13 @@ mod tests {
         assert_eq!(codex_default_context_window("gpt-6-astra"), 1_050_000);
         // 1M on the nose, unlike astra's slightly larger 1.05M window.
         assert_eq!(codex_default_context_window("gpt-6.1-sol"), 1_000_000);
-        for model in ["gpt-6.2-astra", "gpt-6.2-sol"] {
+        for model in [
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
+            "gpt-6.3-astra",
+            "gpt-6.3-sol",
+            "gpt-6.4-astra",
+        ] {
             assert_eq!(
                 codex_default_context_window(model),
                 1_000_000,
@@ -2416,6 +2457,9 @@ mod tests {
                 "gpt-6-astra",
                 "gpt-6.2-astra",
                 "gpt-6.2-sol",
+                "gpt-6.3-astra",
+                "gpt-6.3-sol",
+                "gpt-6.4-astra",
                 "gpt-5.6-sol",
                 "gpt-5.6-terra",
                 "gpt-5.6-luna",
@@ -2750,6 +2794,9 @@ mod tests {
                 "openai/gpt-6-astra",
                 "openai/gpt-6.2-astra",
                 "openai/gpt-6.2-sol",
+                "openai/gpt-6.3-astra",
+                "openai/gpt-6.3-sol",
+                "openai/gpt-6.4-astra",
                 "openai/gpt-5.6-sol",
                 "openai/gpt-5.6-terra",
                 "openai/gpt-5.6-luna",

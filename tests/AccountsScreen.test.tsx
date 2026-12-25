@@ -1173,8 +1173,8 @@ describe("AccountsScreen", () => {
       active_group_id: `${platform}-default`,
       account_ids: accountIds,
       model_mode: "aggregate",
-      baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
-      default_baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
+      baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.3-sol", "gpt-6.4-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
+      default_baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.3-sol", "gpt-6.4-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
       stats: statsFixture({
         member_count: accountIds.length,
       }),
@@ -1249,8 +1249,8 @@ describe("AccountsScreen", () => {
         active_group_id: null,
         account_ids: [...input.account_ids],
         model_mode: "aggregate",
-      baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
-      default_baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
+      baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.3-sol", "gpt-6.4-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
+      default_baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.3-sol", "gpt-6.4-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
         stats: statsFixture({
           member_count: input.account_ids.length,
           request_count: 1,
@@ -1276,8 +1276,8 @@ describe("AccountsScreen", () => {
         active_group_id: `${input.platform}-default`,
         account_ids: [...input.account_ids],
         model_mode: "aggregate",
-      baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
-      default_baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
+      baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.3-sol", "gpt-6.4-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
+      default_baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.3-sol", "gpt-6.4-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
         stats: statsFixture({
           member_count: input.account_ids.length,
         }),
@@ -2362,8 +2362,8 @@ describe("AccountsScreen", () => {
       active_group_id: "codex-default",
       account_ids: [],
       model_mode: "aggregate",
-      baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
-      default_baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
+      baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.3-sol", "gpt-6.4-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
+      default_baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.3-sol", "gpt-6.4-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
       stats: statsFixture(),
     });
     await userEvent.click(
@@ -2395,8 +2395,8 @@ describe("AccountsScreen", () => {
       active_group_id: "codex-default",
       account_ids: ["cred-official-1"],
       model_mode: "aggregate",
-      baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
-      default_baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
+      baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.3-sol", "gpt-6.4-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
+      default_baseline_models: ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.3-sol", "gpt-6.4-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
       stats: statsFixture(),
     });
     await userEvent.click(
@@ -6845,6 +6845,9 @@ describe("AccountsScreen", () => {
       "gpt-6-astra",
       "gpt-6.2-astra",
       "gpt-6.2-sol",
+      "gpt-6.3-astra",
+      "gpt-6.3-sol",
+      "gpt-6.4-astra",
       "gpt-5.6-sol",
       "gpt-5.6-terra",
       "gpt-5.6-luna",
